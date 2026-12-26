@@ -18,10 +18,19 @@ def scan(folder):
     return files
 
 def get_metadata(file_path):
-    track = mutagen.File(file_path, easy=True)
-    if not track:
+    return mutagen.File(file_path)
+
+def tag_value(track, name, frame):
+    if track.tags is None:
         return None
-    return track
+    value = track.tags.get(frame) if frame in track.tags else track.tags.get(name)
+    if value is None:
+        return None
+    if hasattr(value, 'text'):
+        value = value.text
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    return str(value).strip() if value is not None else None
 
 def normalize_author(author):
     separators = [',', ';', '&', ' feat.', ' feat ', 'ft.', ' ft ']
@@ -41,38 +50,46 @@ def safe_folder(name, limit=100):
     if not name or name in {'.', '..'}:
         name = 'Unknown'
     name = truncate_folder(name, limit).rstrip(' .') or '_'
-    if ntpath.isreserved(name) if hasattr(ntpath, 'isreserved') else PureWindowsPath(name).is_reserved():
+    if hasattr(ntpath, 'isreserved'):
+        reserved = ntpath.isreserved(name)
+    else:
+        reserved = PureWindowsPath(name).is_reserved()
+    if reserved:
         name = truncate_folder('_' + name, limit)
     return name
 
 class FileManager:
     EXTENSIONS = ALLOWED_EXTENSIONS  # Нужно, не трогать
-    def __init__(self):
-        self.tracks = []
-
     def run(self):
         MUSIC_DIR.mkdir(parents=True, exist_ok=True)
         files = scan(MUSIC_DIR)
         logger.info(f"Сканирование папки MUSIC: найдено {len(files)} файлов")
+        processed = 0
         for file in files:
-            self.process(file)
+            track = self.process(file)
+            if track:
+                processed += 1
+                yield track
+        logger.info(f"Обработано файлов: {processed}, ошибок: {len(files) - processed}")
 
     def process(self, file):
+        try:
+            return self._process(file)
+        except (OSError, ValueError, mutagen.MutagenError) as e:
+            logger.warning(f"Не удалось обработать файл {file}: {e}")
+            return None
+
+    def _process(self, file):
         data = get_metadata(file)
-
-        if not data:
+        if data is None:
             logger.warning(f"Не удалось прочитать метаданные файла: {file}")
-            return
+            return None
 
-        try:
-            author = normalize_author(data["artist"][0])
-        except KeyError:
-            author = "Unknown"
-
-        try:
-            album = data["album"][0].strip()
-        except KeyError:
-            album = None
+        author = normalize_author(tag_value(data, 'artist', 'TPE1') or 'Unknown') or 'Unknown'
+        album = tag_value(data, 'album', 'TALB') or None
+        title = tag_value(data, 'title', 'TIT2') or file.stem
+        year = tag_value(data, 'date', 'TDRC') or None
+        length = round(data.info.length)
 
         available = 259 - utf16_length(str(MUSIC_DIR.resolve())) - utf16_length(file.name) - 2
         if album:
@@ -106,11 +123,11 @@ class FileManager:
             new_path = file
             logger.debug(f"Файл оставлен на месте (уже существует): {file}")
 
-        self.tracks.append({
-            "title": data.get("title", ["Unknown"])[0],
+        return {
+            "title": title,
             "author": author,
             "album": album,
-            "year": data.get("date", [None])[0],
-            "length": round(data.info.length),
+            "year": year,
+            "length": length,
             "file_path": str(new_path)
-        })
+        }

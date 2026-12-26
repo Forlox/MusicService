@@ -13,9 +13,7 @@ class MusicManager:
 
     # TODO Если начнет нагружать при большом кол-ве треков, то придется оптимизировать (щас оно часто проходит по ВСЕМ трекам)
     def organize_files(self, printLogs=False):
-        self.file_manager.run()
-
-        for track in self.file_manager.tracks:
+        for track in self.file_manager.run():
             add = self.db.add_track(track)
             if printLogs:
                 if add:
@@ -37,10 +35,9 @@ class MusicManager:
                 logger.warning(f"Неподдерживаемый формат файла: {file_path.suffix}")
             return False
 
-        self.file_manager.process(file_path)
+        track = self.file_manager.process(file_path)
 
-        if self.file_manager.tracks:
-            track = self.file_manager.tracks[-1]  # Последний добавленный трек
+        if track:
             add = self.db.add_track(track)
 
             if printLogs:
@@ -127,12 +124,21 @@ class Music_DB_Manager:
         return cursor.fetchone() is not None
 
     def add_track(self, data):
+        cursor = self.sql.execute("""
+        SELECT title, author, album, year, length FROM tracks WHERE file_path = ?
+        """, (data["file_path"],))
+        existing = cursor.fetchone()
+        values = (data["title"], data["author"], data["album"], data["year"], data["length"])
+        if existing:
+            if tuple(existing) != values:
+                self.sql.execute("""
+                UPDATE tracks SET title = ?, author = ?, album = ?, year = ?, length = ?
+                WHERE file_path = ?
+                """, (*values, data["file_path"]))
+                self.sql.commit()
+            return False
+
         if self.track_exists(data["title"], data["author"], data["album"], data["year"]):
-            self.sql.execute("""
-            UPDATE tracks SET length = ?
-            WHERE title = ? AND author = ? AND album IS ? AND year IS ?
-            """, (data["length"], data["title"], data["author"], data["album"], data["year"]))
-            self.sql.commit()
             return False
 
         self.sql.execute("""
@@ -142,8 +148,3 @@ class Music_DB_Manager:
         self.sql.commit()
         logger.debug(f"Добавлен трек в БД: {data['title']}")
         return True
-
-
-if __name__ == "__main__":
-    manager = MusicManager()
-    manager.organize_files()
