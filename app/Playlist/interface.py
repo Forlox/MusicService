@@ -6,9 +6,8 @@ from Playlist.Playlist import Playlist
 logger = logging.getLogger(__name__)
 
 pl = Playlist()
-_db = Playlist().sql
 def _get_cursor():
-    return _db.cursor()
+    return pl.sql.cursor()
 
 def _get_logins(keycloak_ids):
     """Возвращает {keycloak_id: login} для переданных id"""

@@ -21,7 +21,6 @@ class UserManager:
         self.keycloak = keycloak_admin
         self.local = Users()
         self.openid = keycloak_openid
-        self._ensure_roles_exist()
 
     def _ensure_roles_exist(self):
         """Создает роли в Кейклок если их нет"""
@@ -30,23 +29,14 @@ class UserManager:
             "manage"
         ]
 
-        try:
-            existing_roles = self.keycloak.get_realm_roles()
-            existing_role_names = {role["name"] for role in existing_roles}
-
-            for role_name in required_roles:
-                if role_name not in existing_role_names:
-                    try:
-                        role_payload = {"name": role_name}
-                        if ROLE_DESCRIPTIONS.get(role_name):
-                            role_payload["description"] = ROLE_DESCRIPTIONS[role_name]
-                        self.keycloak.create_realm_role(role_payload)
-                        logger.info(f"Created role '{role_name}' in Keycloak")
-                    except KeycloakError as e:
-                        logger.error(f"Failed to create role '{role_name}': {e}")
-
-        except KeycloakError as e:
-            logger.error(f"Failed to get realm roles from Keycloak: {e}")
+        existing_roles = self.keycloak.get_realm_roles()
+        existing_role_names = {role["name"] for role in existing_roles}
+        for role_name in required_roles:
+            if role_name not in existing_role_names:
+                self.keycloak.create_realm_role({
+                    "name": role_name,
+                    "description": ROLE_DESCRIPTIONS[role_name],
+                })
 
     def _get_local_user_by_keycloak_id(self, keycloak_id: str) -> Optional[Dict]:
         """Возвращает локального пользователя как словарь или None"""

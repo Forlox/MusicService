@@ -1,3 +1,9 @@
+from pathlib import Path
+from contextlib import asynccontextmanager
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[2] / '.env')
+
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import HTTPBasicCredentials
 from Authentication.Auth import basic_scheme, keycloak_openid
@@ -10,7 +16,28 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app):
+    from logging_config import configure_logging
+    from Database import Database
+    from Users.Users import Users
+    from MusicManager.MusicManager import MusicManager, Music_DB_Manager
+    from Playlist.Playlist import Playlist
+    from Queue.Queue import Queue
+    from Authentication.Keycloak import configure_keycloak
+    from Users.UserManager import UserManager
+
+    configure_logging()
+    try:
+        for manager in (Users(), Music_DB_Manager(), Playlist(), Queue()):
+            manager.create_sql_tables()
+        configure_keycloak(UserManager())
+        MusicManager().organize_files()
+        yield
+    finally:
+        Database().close_connection()
+
+app = FastAPI(lifespan=lifespan)
 
 # TODO
 #  нужны эндпоинты:

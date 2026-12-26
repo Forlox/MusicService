@@ -1,7 +1,7 @@
 import os, time
 import logging
-from keycloak.exceptions import KeycloakConnectionError
-from Authentication.Auth import keycloak_admin, KEYCLOAK_CLIENT_ID
+from keycloak.exceptions import KeycloakConnectionError, KeycloakError
+from Authentication.Auth import keycloak_admin, KEYCLOAK_CLIENT_ID, KEYCLOAK_REALM
 
 logger = logging.getLogger(__name__)
 
@@ -90,20 +90,35 @@ def configure_lightweight_tokens():
     )
     logger.info(f"Клиент {KEYCLOAK_CLIENT_ID}: lightweight access token отключен")
 
-def wait_for_keycloak():
-    while True:
-        try:
-            keycloak_admin.get_realm("master")
-            logger.info("Keycloak доступен")
-            return
-
-        except KeycloakConnectionError:
-            logger.warning("Keycloak недоступен. Попытка повторного подключения")
-            time.sleep(3)
-
-
-def configure_keycloak():
-    wait_for_keycloak()
-    configure_basic_scope()
-    configure_lightweight_tokens()
-    configure_token_settings()
+def configure_keycloak(users):
+    deadline = time.monotonic() + 120
+    steps = (
+        keycloak_admin.connect,
+        lambda: keycloak_admin.get_realm(KEYCLOAK_REALM),
+        configure_basic_scope,
+        configure_lightweight_tokens,
+        configure_token_settings,
+        users._ensure_roles_exist,
+        users.sync_all_users,
+    )
+    for step in steps:
+        while True:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Keycloak недоступен в течение 120 секунд")
+            try:
+                step()
+                break
+            except Exception as e:
+                error = e
+                while error and not isinstance(error, KeycloakError):
+                    error = error.__cause__ or error.__context__
+                transient = isinstance(error, KeycloakConnectionError)
+                if isinstance(error, KeycloakError) and error.response_code:
+                    transient = error.response_code >= 500
+                if not transient:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Keycloak недоступен в течение 120 секунд") from e
+                logger.warning("Keycloak недоступен. Попытка повторного подключения")
+                time.sleep(min(3, remaining))

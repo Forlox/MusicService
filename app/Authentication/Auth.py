@@ -21,15 +21,27 @@ keycloak_openid = KeycloakOpenID(
     client_secret_key=KEYCLOAK_CLIENT_SECRET,
 )
 
-keycloak_admin = KeycloakAdmin(
-    server_url=KEYCLOAK_SERVER_URL,
-    username=os.getenv("KEYCLOAK_ADMIN_USERNAME"),
-    password=os.getenv("KEYCLOAK_ADMIN_PASSWORD"),
-    realm_name=KEYCLOAK_REALM,
-    client_id=KEYCLOAK_CLIENT_ID,
-    client_secret_key=KEYCLOAK_CLIENT_SECRET,
-    verify=True,
-)
+class AdminClient:
+    def __init__(self):
+        self.client = None
+
+    def connect(self):
+        self.client = KeycloakAdmin(
+            server_url=KEYCLOAK_SERVER_URL,
+            username=os.getenv("KEYCLOAK_ADMIN_USERNAME"),
+            password=os.getenv("KEYCLOAK_ADMIN_PASSWORD"),
+            realm_name=KEYCLOAK_REALM,
+            client_id=KEYCLOAK_CLIENT_ID,
+            client_secret_key=KEYCLOAK_CLIENT_SECRET,
+            verify=True,
+            timeout=3,
+            max_retries=0,
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+keycloak_admin = AdminClient()
 
 # Схемы извлечения учётных данных
 bearer_scheme = HTTPBearer()

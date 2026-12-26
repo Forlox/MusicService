@@ -42,7 +42,11 @@ class FolderTests(unittest.TestCase):
 
     def test_existing_path_updates_metadata_without_changing_id(self):
         manager = Music_DB_Manager.__new__(Music_DB_Manager)
-        manager.sql = sqlite3.connect(':memory:')
+        connection = sqlite3.connect(':memory:')
+        patcher = patch('MusicManager.MusicManager.Database.sql_connect', return_value=connection)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(connection.close)
         manager.create_sql_tables()
         old = dict(title='Unknown', author='Unknown', album=None, year=None,
                    file_path='song.wav', length=1)
@@ -55,7 +59,6 @@ class FolderTests(unittest.TestCase):
 
         rows = manager.sql.execute('SELECT id, title, file_path, length FROM tracks').fetchall()
         self.assertEqual(rows, [(1, 'song', 'song.wav', 1)])
-        manager.sql.close()
 
     def test_scan_skips_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
