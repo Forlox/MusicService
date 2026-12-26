@@ -4,9 +4,22 @@
 ## Запуск
 - Создать `.env` файл, или переименовать `.env.example` → `.env`
 - Создать и войти в виртуальное окружение:
+
+### Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+### Linux:
+
 ```sh
+python3 -m venv .venv
 source .venv/bin/activate
 ```
+
+### Установка зависимостей и запуск сервиса
 
 - Загрузить зависимости и контейнеры:
 ```sh
@@ -20,6 +33,8 @@ docker-compose up -d
 ```sh
 python app/main.py
 ```
+
+После запуска Swagger UI доступен по адресу `http://127.0.0.1:8000/docs`.
 
 ## Что под капотом?
 - **Python** - весь backend
