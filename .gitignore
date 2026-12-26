@@ -4,3 +4,4 @@ app/Music
 old_DBs
 /app/DB.db
 __pycache__/
+.openidea

@@ -10,7 +10,7 @@ source .venv/bin/activate
 
 - Загрузить зависимости и контейнеры:
 ```sh
-pip install requirements.txt
+pip install -r requirements.txt
 ```
 ```sh
 docker-compose up -d
