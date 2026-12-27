@@ -1,3 +1,4 @@
+from app.Database import transaction
 import json
 import logging
 
@@ -36,6 +37,7 @@ class Playlist:
         """)
         self.sql.commit()
 
+    @transaction
     def create(self, name, owner_keycloak_id=None, track_ids=None):
         cursor = self.sql.cursor()
 
@@ -58,13 +60,13 @@ class Playlist:
         )
 
         playlist_id = cursor.lastrowid
-        self.sql.commit()
         logger.info(f"Создан плейлист: id={playlist_id}, name='{name}'")
 
-        _, not_added = self.add_tracks(playlist_id, track_ids)
+        _, not_added = self._add_tracks(playlist_id, track_ids)
 
         return playlist_id, not_added
 
+    @transaction
     def add_owner(self, playlist_id, owner_keycloak_id):
         cursor = self.sql.cursor()
 
@@ -91,11 +93,14 @@ class Playlist:
             "UPDATE playlists SET owners = ? WHERE id = ?",
             (json.dumps(owners), playlist_id)
         )
-        self.sql.commit()
         logger.info(f"Добавлен владелец {owner_keycloak_id} плейлиста {playlist_id}")
         return True
 
+    @transaction
     def add_tracks(self, playlist_id, track_ids):
+        return self._add_tracks(playlist_id, track_ids)
+
+    def _add_tracks(self, playlist_id, track_ids):
         """Берет список id треков и добавляет в плейлист"""
         cursor = self.sql.cursor()
 
@@ -136,10 +141,10 @@ class Playlist:
             if cursor.rowcount:
                 added += 1
 
-        self.sql.commit()
         logger.info(f"В плейлист {playlist_id} добавлено треков: {added}, не найдено: {len(not_added)}")
         return added, not_added
 
+    @transaction
     def remove_track(self, playlist_id, track_id):
         cursor = self.sql.cursor()
 
@@ -166,10 +171,10 @@ class Playlist:
         WHERE playlist_id = ? AND position > ?
         """, (playlist_id, deleted_position))
 
-        self.sql.commit()
         logger.info(f"Трек {track_id} удален из плейлиста {playlist_id}")
         return True
 
+    @transaction
     def rename(self, playlist_id, new_name):
         cursor = self.sql.cursor()
         cursor.execute(
@@ -180,10 +185,10 @@ class Playlist:
         if cursor.rowcount == 0:
             raise ValueError(f"Плейлист с id {playlist_id} не найден")
 
-        self.sql.commit()
         logger.info(f"Плейлист {playlist_id} переименован в '{new_name}'")
         return True
 
+    @transaction
     def set_main_owner(self, playlist_id, owner_keycloak_id):
         cursor = self.sql.cursor()
 
@@ -204,7 +209,6 @@ class Playlist:
             "UPDATE playlists SET owners = ? WHERE id = ?",
             (json.dumps(owners), playlist_id)
         )
-        self.sql.commit()
         logger.info(f"Главный владелец плейлиста {playlist_id}: {owner_keycloak_id}")
         return True
 
@@ -221,6 +225,7 @@ class Playlist:
         owners = self.get_owners(playlist_id)
         return owners[0] if owners else None
 
+    @transaction
     def delete(self, playlist_id):
         cursor = self.sql.cursor()
 
@@ -237,6 +242,5 @@ class Playlist:
             (playlist_id,)
         )
 
-        self.sql.commit()
         logger.info(f"Плейлист '{playlist_name}' (id={playlist_id}) удален")
         return f'Плейлист «{playlist_name}» (id={playlist_id}) успешно удален'

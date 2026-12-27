@@ -1,5 +1,6 @@
 import sqlite3, os
 import logging
+from functools import wraps
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,20 @@ def get_connection():
         yield connection
     finally:
         connection.close()
+
+def transaction(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        self.sql.execute("BEGIN IMMEDIATE")
+        try:
+            result = method(self, *args, **kwargs)
+            self.sql.commit()
+            return result
+        except BaseException:
+            self.sql.rollback()
+            raise
+
+    return wrapped
 
 def sql_console():
     sql = open_connection()

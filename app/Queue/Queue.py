@@ -1,3 +1,4 @@
+from app.Database import transaction
 import logging
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,6 @@ class Queue:
             return None
 
         cursor.execute("INSERT INTO playback_queue(user_id) VALUES (?)", (user_id,))
-        self.sql.commit()
         logger.debug(f"Создана очередь для пользователя {user_id}")
         return cursor.lastrowid
 
@@ -68,6 +68,7 @@ class Queue:
         """, (queue_id,))
 
 
+    @transaction
     def create(self, user_id, track_ids):
         queue_id = self._get_queue_id(user_id)
         cursor = self.sql.cursor()
@@ -89,10 +90,10 @@ class Queue:
             added.append(track_id)
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Очередь пользователя {user_id} пересоздана: добавлено {len(added)}, не добавлено {len(not_added)}")
         return added, not_added
 
+    @transaction
     def add_tracks(self, user_id, track_ids):
         queue_id = self._get_queue_id(user_id)
         cursor = self.sql.cursor()
@@ -118,7 +119,6 @@ class Queue:
             added.append(track_id)
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"В очередь пользователя {user_id} добавлено треков: {len(added)}, не добавлено: {len(not_added)}")
         return added, not_added
 
@@ -126,6 +126,7 @@ class Queue:
         added, not_added = self.add_tracks(user_id, [track_id])
         return len(added) == 1
 
+    @transaction
     def add_after_position(self, user_id, track_id, current_position):
         """Вставляет трек на current_position+1."""
         queue_id = self._get_queue_id(user_id)
@@ -157,10 +158,10 @@ class Queue:
             )
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Трек {track_id} вставлен в очередь {user_id} после позиции {current_position}")
         return True
 
+    @transaction
     def remove_track(self, user_id, position):
         """Удаляет трек и сдвигает позиции других."""
         queue_id = self._get_queue_id(user_id, create=False)
@@ -187,10 +188,10 @@ class Queue:
         )
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Трек на позиции {position} удален из очереди пользователя {user_id}")
         return True
 
+    @transaction
     def clear(self, user_id):
         queue_id = self._get_queue_id(user_id, create=False)
         if queue_id is None:
@@ -202,7 +203,6 @@ class Queue:
         self.sql.execute("UPDATE playback_queue SET current_track_id = NULL WHERE id = ?", (queue_id,))
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Очередь пользователя {user_id} очищена")
         return True
 
