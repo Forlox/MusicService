@@ -61,11 +61,11 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(b
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    except Exception as e:
-        logger.error(f"Ошибка аутентификации по токену: {e}")
+    except Exception:
+        logger.error("Ошибка аутентификации по токену")
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Authentication error: {str(e)}",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
         )
 
 

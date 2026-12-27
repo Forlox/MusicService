@@ -13,8 +13,8 @@ def get_current_user_info(sql, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Ошибка получения данных пользователя {current_user.get('sub')}: {e}")
-        raise HTTPException(status_code=500, detail=f"Error getting user info: {str(e)}")
+        logger.error("Ошибка получения данных пользователя")
+        raise HTTPException(status_code=500, detail="Error getting user info")
 
 
 def update_user(sql, user_id: str, current_user: dict,
@@ -55,7 +55,7 @@ def update_user(sql, user_id: str, current_user: dict,
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Update failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Update failed")
 
 def set_active(sql, keycloak_id: str, current_user: dict, active: bool):
     return update_user(sql, keycloak_id, current_user, enabled=active)
@@ -72,8 +72,8 @@ def delete_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Ошибка удаления пользователя {user_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Deletion failed: {str(e)}")
+        logger.error("Ошибка удаления пользователя")
+        raise HTTPException(status_code=500, detail="Deletion failed")
 
 
 def get_user_by_id(sql, user_id: str, current_user: dict) -> dict:
@@ -92,7 +92,7 @@ def get_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error getting user: {str(e)}")
+        raise HTTPException(status_code=500, detail="Error getting user")
 
 
 # - Операции для админов -
@@ -127,8 +127,8 @@ def assign_admin_role(sql, user_id: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Не удалось назначить роль admin пользователю {user_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to assign admin role: {str(e)}")
+        logger.error("Не удалось назначить роль admin пользователю")
+        raise HTTPException(status_code=500, detail="Failed to assign admin role")
 
 def remove_admin_role(sql, user_id: str, admin_user: dict) -> dict:
     """Убирает у пользователя роль admin"""
@@ -141,8 +141,8 @@ def remove_admin_role(sql, user_id: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Не удалось снять роль admin у пользователя {user_id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to remove admin role: {str(e)}")
+        logger.error("Не удалось снять роль admin у пользователя")
+        raise HTTPException(status_code=500, detail="Failed to remove admin role")
 
 def list_all_users(sql, admin_user: dict) -> list:
     user_manager = UserManager(sql)
@@ -151,7 +151,7 @@ def list_all_users(sql, admin_user: dict) -> list:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get users list: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to get users list")
 
 def sync_all_users(sql, admin_user: dict) -> dict:
     """Синхронизация локальной БД с Keycloak"""
@@ -161,7 +161,7 @@ def sync_all_users(sql, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Sync failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Sync failed")
 
 def list_realm_roles(sql, admin_user: dict) -> list:
     user_manager = UserManager(sql)
@@ -170,7 +170,7 @@ def list_realm_roles(sql, admin_user: dict) -> list:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to get roles: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to get roles")
 
 def assign_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     user_manager = UserManager(sql)
@@ -180,7 +180,7 @@ def assign_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to assign role: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to assign role")
 
 def remove_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     user_manager = UserManager(sql)
@@ -190,4 +190,4 @@ def remove_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to remove role: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to remove role")

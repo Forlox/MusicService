@@ -77,3 +77,14 @@ def test_provider_error_mapping(manager, code, status):
 
     assert error.value.status_code == status
     assert 'secret12' not in error.value.detail
+
+
+def test_provider_lookup_failure_keeps_local_user(manager):
+    manager.local.create_local_user('id', 'name')
+    manager.keycloak.get_user.side_effect = KeycloakError('private', response_code=503)
+
+    with pytest.raises(HTTPException) as error:
+        manager.sync_single_user('id')
+
+    assert error.value.status_code == 503
+    assert manager.local.get_user_by_keycloak_id('id') is not None

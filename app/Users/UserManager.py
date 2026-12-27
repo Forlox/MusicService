@@ -1,7 +1,7 @@
 import logging
 from typing import Optional, List, Dict, Any
 from fastapi import HTTPException, status
-from keycloak.exceptions import KeycloakAuthenticationError, KeycloakGetError, KeycloakError
+from keycloak.exceptions import KeycloakError
 
 from Authentication.Auth import keycloak_admin, keycloak_openid
 from Users.Users import Users
@@ -62,9 +62,11 @@ class UserManager:
     def _get_keycloak_user(self, keycloak_id: str) -> Optional[Dict]:
         try:
             return self.keycloak.get_user(keycloak_id)
-        except KeycloakGetError as e:
-            logger.error(f"Keycloak get_user failed for {keycloak_id}: {e}")
-            return None
+        except KeycloakError as e:
+            if e.response_code == 404:
+                return None
+            logger.warning("Не удалось получить пользователя из Keycloak")
+            raise provider_error(e) from e
 
     def sync_single_user(self, keycloak_id: str) -> bool:
         """
@@ -183,8 +185,8 @@ class UserManager:
             self.keycloak.update_user(keycloak_id, payload)
             logger.info(f"Updated Keycloak user {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak update_user failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak update_user failed")
+            raise provider_error(e) from e
 
         local_updates = {}
         if "username" in payload:
@@ -225,8 +227,8 @@ class UserManager:
             self.keycloak.delete_user(keycloak_id)
             logger.info(f"Deleted Keycloak user {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak delete_user failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak delete_user failed")
+            raise provider_error(e) from e
 
         # Удаляем локально
         try:
@@ -242,8 +244,8 @@ class UserManager:
             user_roles = self.keycloak.get_realm_roles_of_user(keycloak_id)
             return any(role.get("name") == "admin" for role in user_roles)
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles_of_user failed for {keycloak_id}: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles_of_user failed for")
+            raise provider_error(e) from e
 
     def assign_admin_role(self, keycloak_id: str) -> None:
         """Назначает пользователю роль admin в Keycloak и обновляет is_admin в БД"""
@@ -253,16 +255,16 @@ class UserManager:
             if not admin_role:
                 raise HTTPException(status_code=404, detail="Admin role not found in realm")
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles failed")
+            raise provider_error(e) from e
 
         # Назначаем роль
         try:
             self.keycloak.assign_realm_roles(user_id=keycloak_id, roles=[admin_role])
             logger.info(f"Assigned admin role to {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak assign_realm_roles failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak assign_realm_roles failed")
+            raise provider_error(e) from e
 
         # Обновляем локально
         try:
@@ -283,8 +285,8 @@ class UserManager:
             self.keycloak.delete_realm_roles_of_user(user_id=keycloak_id, roles=[admin_role])
             logger.info(f"Removed admin role from {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak remove admin role failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak remove admin role failed")
+            raise provider_error(e) from e
 
         # Обновляем локально
         try:
@@ -317,17 +319,17 @@ class UserManager:
             if not users:
                 return None
             return users[0]
-        except KeycloakGetError as e:
-            logger.error(f"Keycloak get_users failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+        except KeycloakError as e:
+            logger.error("Keycloak get_users failed")
+            raise provider_error(e) from e
 
     def get_all_users(self) -> List[Dict]:
         """Возвращает всех пользователей из Keycloak"""
         try:
             return self.keycloak.get_users()
-        except KeycloakGetError as e:
-            logger.error(f"Keycloak get_users failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+        except KeycloakError as e:
+            logger.error("Keycloak get_users failed")
+            raise provider_error(e) from e
 
     def sync_all_users(self) -> Dict[str, int]:
         """
@@ -338,9 +340,9 @@ class UserManager:
         try:
             kc_users = self.keycloak.get_users()
             kc_ids = {u["id"] for u in kc_users}
-        except KeycloakGetError as e:
-            logger.error(f"Keycloak get_users failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+        except KeycloakError as e:
+            logger.error("Keycloak get_users failed")
+            raise provider_error(e) from e
 
         # Получаем всех локальных пользователей
         local_rows = self.local.get_all_local_users()
@@ -397,8 +399,8 @@ class UserManager:
         try:
             roles = self.keycloak.get_realm_roles()
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles failed")
+            raise provider_error(e) from e
 
         return [
             {
@@ -414,8 +416,8 @@ class UserManager:
         try:
             roles = self.keycloak.get_realm_roles()
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles failed")
+            raise provider_error(e) from e
 
         role = next((r for r in roles if r["name"] == role_name), None)
         if not role:
@@ -429,8 +431,8 @@ class UserManager:
         try:
             user_roles = self.keycloak.get_realm_roles_of_user(keycloak_id)
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles_of_user failed for {keycloak_id}: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles_of_user failed for")
+            raise provider_error(e) from e
 
         if any(r.get("name") == role_name for r in user_roles):
             return "already"
@@ -439,8 +441,8 @@ class UserManager:
             self.keycloak.assign_realm_roles(user_id=keycloak_id, roles=[role])
             logger.info(f"Assigned role '{role_name}' to {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak assign_realm_roles failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak assign_realm_roles failed")
+            raise provider_error(e) from e
 
         if role_name == "admin":
             try:
@@ -458,8 +460,8 @@ class UserManager:
             user_roles = self.keycloak.get_realm_roles_of_user(keycloak_id)
             role = next((r for r in user_roles if r.get("name") == role_name), None)
         except KeycloakError as e:
-            logger.error(f"Keycloak get_realm_roles_of_user failed for {keycloak_id}: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            logger.error("Keycloak get_realm_roles_of_user failed for")
+            raise provider_error(e) from e
 
         if not role:
             return "already"
@@ -468,8 +470,8 @@ class UserManager:
             self.keycloak.delete_realm_roles_of_user(user_id=keycloak_id, roles=[role])
             logger.info(f"Removed role '{role_name}' from {keycloak_id}")
         except KeycloakError as e:
-            logger.error(f"Keycloak delete_realm_roles_of_user failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.error("Keycloak delete_realm_roles_of_user failed")
+            raise provider_error(e) from e
 
         if role_name == "admin":
             try:
