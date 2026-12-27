@@ -1,4 +1,5 @@
 from MusicManager.FileManager import FileManager, MUSIC_DIR
+from Database import transaction
 from pathlib import Path
 import os
 import logging
@@ -243,6 +244,7 @@ class Music_DB_Manager:
         """, (title, author, album, year))
         return cursor.fetchone() is not None
 
+    @transaction
     def add_track(self, data):
         cursor = self.sql.execute("""
         SELECT title, author, album, year, length FROM tracks WHERE file_path = ?
@@ -255,7 +257,6 @@ class Music_DB_Manager:
                 UPDATE tracks SET title = ?, author = ?, album = ?, year = ?, length = ?
                 WHERE file_path = ?
                 """, (*values, data["file_path"]))
-                self.sql.commit()
             return False
 
         matches = self.sql.execute("""
@@ -265,13 +266,11 @@ class Music_DB_Manager:
         if matches:
             if len(matches) == 1 and not Path(matches[0][1]).exists():
                 self.sql.execute("UPDATE tracks SET file_path = ? WHERE id = ?", (data["file_path"], matches[0][0]))
-                self.sql.commit()
             return False
 
         self.sql.execute("""
         INSERT INTO tracks (title, author, album, year, file_path, length)
         VALUES (?, ?, ?, ?, ?, ?)
         """, (data["title"], data["author"], data["album"], data["year"], data["file_path"], data["length"]))
-        self.sql.commit()
         logger.debug(f"Добавлен трек в БД: {data['title']}")
         return True
