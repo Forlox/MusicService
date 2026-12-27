@@ -99,7 +99,7 @@ def configure_keycloak(users):
         configure_lightweight_tokens,
         configure_token_settings,
         users._ensure_roles_exist,
-        users.sync_all_users,
+        lambda: users.sync_all_users(deadline=deadline),
     )
     for step in steps:
         while True:
@@ -107,6 +107,8 @@ def configure_keycloak(users):
                 raise RuntimeError("Keycloak недоступен в течение 120 секунд")
             try:
                 step()
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Keycloak недоступен в течение 120 секунд")
                 break
             except Exception as e:
                 error = e

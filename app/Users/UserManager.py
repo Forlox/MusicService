@@ -1,9 +1,10 @@
 import logging
+import time
 from typing import Optional, List, Dict, Any
 from fastapi import HTTPException, status
 from keycloak.exceptions import KeycloakError
 
-from Authentication.Auth import keycloak_admin, keycloak_openid
+from Authentication.Auth import keycloak_admin, keycloak_openid, KEYCLOAK_CLIENT_ID
 from Users.Users import Users
 from Authentication.StreamingToken import revoke_user_tokens
 
@@ -69,6 +70,26 @@ class UserManager:
             logger.warning("Не удалось получить пользователя из Keycloak")
             raise provider_error(e) from e
 
+    def _user_roles(self, keycloak_id, client_id=None, deadline=None):
+        def check_deadline():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("Keycloak недоступен в течение 120 секунд")
+
+        try:
+            check_deadline()
+            if client_id is None:
+                client_id = self.keycloak.get_client_id(KEYCLOAK_CLIENT_ID)
+            if not client_id:
+                raise HTTPException(status_code=503, detail="Keycloak client unavailable")
+            check_deadline()
+            realm = self.keycloak.get_composite_realm_roles_of_user(keycloak_id)
+            check_deadline()
+            client = self.keycloak.get_composite_client_roles_of_user(keycloak_id, client_id)
+            check_deadline()
+            return {role['name'] for role in realm + client}
+        except KeycloakError as e:
+            raise provider_error(e) from e
+
     def sync_single_user(self, keycloak_id: str) -> bool:
         """
         Синхронизирует пользователя: обновляет локальную запись по данным из Keycloak.
@@ -79,14 +100,15 @@ class UserManager:
 
         if not kc_user:
             if local_user:
+                revoke_user_tokens(keycloak_id)
                 self.local.delete_local_user(keycloak_id)
                 logger.info(f"Deleted local user {keycloak_id} (not found in Keycloak)")
             return True
 
-        # Проверяем, есть ли роль admin в realm
-        realm_roles = kc_user.get("realmRoles", [])
-        is_admin = "admin" in realm_roles
-        is_active = kc_user.get("enabled", True)
+        is_admin = "admin" in self._user_roles(keycloak_id)
+        is_active = kc_user.get("enabled") is True
+        if not is_active:
+            revoke_user_tokens(keycloak_id)
         username = kc_user.get("username")
 
         if local_user:
@@ -260,12 +282,7 @@ class UserManager:
             # raise HTTPException(status_code=500, detail="Local database error")
 
     def is_admin(self, keycloak_id: str) -> bool:
-        try:
-            user_roles = self.keycloak.get_realm_roles_of_user(keycloak_id)
-            return any(role.get("name") == "admin" for role in user_roles)
-        except KeycloakError as e:
-            logger.error("Keycloak get_realm_roles_of_user failed for")
-            raise provider_error(e) from e
+        return "admin" in self._user_roles(keycloak_id)
 
     def assign_admin_role(self, keycloak_id: str) -> None:
         """Назначает пользователю роль admin в Keycloak и обновляет is_admin в БД"""
@@ -351,57 +368,42 @@ class UserManager:
             logger.error("Keycloak get_users failed")
             raise provider_error(e) from e
 
-    def sync_all_users(self) -> Dict[str, int]:
-        """
-        Полная синхронизация всех пользователей из Keycloak с локальной БД.
-        Возвращает статистику: {'created': n, 'updated': n, 'deleted': n}
-        """
+    def sync_all_users(self, deadline=None) -> Dict[str, int]:
+        """Синхронизирует данные пользователей и роли из Keycloak."""
         stats = {"created": 0, "updated": 0, "deleted": 0}
         try:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("Keycloak недоступен в течение 120 секунд")
             kc_users = self.keycloak.get_users()
-            kc_ids = {u["id"] for u in kc_users}
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("Keycloak недоступен в течение 120 секунд")
+            client_id = self.keycloak.get_client_id(KEYCLOAK_CLIENT_ID)
+            if not client_id:
+                raise HTTPException(status_code=503, detail="Keycloak client unavailable")
+            records = []
+            for user in kc_users:
+                user_id = user['id']
+                roles = self._user_roles(user_id, client_id, deadline)
+                records.append((user_id, user['username'], user.get('enabled') is True, 'admin' in roles))
         except KeycloakError as e:
-            logger.error("Keycloak get_users failed")
+            logger.error("Не удалось синхронизировать пользователей Keycloak")
             raise provider_error(e) from e
 
-        # Получаем всех локальных пользователей
-        local_rows = self.local.get_all_local_users()
-        local_ids = {row[1] for row in local_rows}  # keycloak_id на позиции 1
-
-        # Синхронизируем каждого пользователя из Keycloak
-        for kc_user in kc_users:
-            keycloak_id = kc_user["id"]
-            local_user = self._get_local_user_by_keycloak_id(keycloak_id)
-            # Определяем роль admin
-            realm_roles = kc_user.get("realmRoles", [])
-            is_admin = "admin" in realm_roles
-            is_active = kc_user.get("enabled", True)
-            username = kc_user.get("username")
-
-            if local_user:
-                # Обновляем, если данные изменились (можно сравнить, но для простоты обновляем всегда)
-                self.local.update_local_user(
-                    keycloak_id,
-                    login=username,
-                    is_admin=is_admin,
-                    is_active=is_active
-                )
-                stats["updated"] += 1
+        local_ids = {row[1] for row in self.local.get_all_local_users()}
+        for user_id, username, active, is_admin in records:
+            if not active:
+                revoke_user_tokens(user_id)
+            if user_id in local_ids:
+                self.local.update_local_user(user_id, login=username, is_admin=is_admin, is_active=active)
+                stats['updated'] += 1
             else:
-                self.local.create_local_user(
-                    keycloak_id=keycloak_id,
-                    login=username,
-                    is_admin=is_admin,
-                    is_active=is_active
-                )
-                stats["created"] += 1
+                self.local.create_local_user(user_id, username, is_admin=is_admin, is_active=active)
+                stats['created'] += 1
 
-        # Удаляем локальных пользователей, отсутствующих в Keycloak
-        for local_id in local_ids:
-            if local_id not in kc_ids:
-                self.local.delete_local_user(local_id)
-                stats["deleted"] += 1
-
+        for user_id in local_ids - {record[0] for record in records}:
+            revoke_user_tokens(user_id)
+            self.local.delete_local_user(user_id)
+            stats['deleted'] += 1
         logger.info(f"Sync complete: {stats}")
         return stats
 

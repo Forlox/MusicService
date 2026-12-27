@@ -102,7 +102,8 @@ def test_account_change_revokes_existing_streams(client):
     manager = UserManager(sql)
     manager.keycloak = __import__('unittest.mock', fromlist=['Mock']).Mock()
     manager.keycloak.get_user.return_value = {'enabled': True}
-    manager.keycloak.get_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
 
     manager.update_user('user', enabled=False)
 
@@ -127,3 +128,56 @@ def test_failed_activation_leaves_account_inactive(client):
     assert error.value.status_code == 503
     assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
     assert verify_stream_token(token, 1) is False
+
+
+def test_sync_uses_actual_realm_and_client_roles(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_users.return_value = [
+        {'id': 'user', 'username': 'name', 'enabled': True, 'realmRoles': []},
+        {'id': 'other', 'username': 'other', 'enabled': True, 'realmRoles': ['admin']},
+    ]
+    manager.keycloak.get_client_id.return_value = 'client-id'
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.side_effect = [[{'name': 'admin'}], []]
+
+    manager.sync_all_users()
+
+    assert Users(sql).get_user_by_keycloak_id('user')['is_admin'] == 1
+    assert Users(sql).get_user_by_keycloak_id('other')['is_admin'] == 0
+
+
+def test_failed_role_lookup_does_not_remove_local_users(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_users.return_value = [{'id': 'other', 'username': 'other', 'enabled': True}]
+    manager.keycloak.get_client_id.return_value = 'client-id'
+    manager.keycloak.get_composite_realm_roles_of_user.side_effect = KeycloakError('private', response_code=503)
+
+    with pytest.raises(Exception) as error:
+        manager.sync_all_users()
+
+    assert error.value.status_code == 503
+    assert Users(sql).get_user_by_keycloak_id('user') is not None
+
+
+def test_startup_rejects_sync_that_finishes_after_deadline():
+    from unittest.mock import Mock
+    from Authentication import Keycloak
+    now = [0]
+    users = Mock()
+    users.sync_all_users.side_effect = lambda **kwargs: now.__setitem__(0, 121)
+
+    with patch.object(Keycloak, 'keycloak_admin', Mock()), \
+         patch.object(Keycloak, 'configure_basic_scope'), \
+         patch.object(Keycloak, 'configure_lightweight_tokens'), \
+         patch.object(Keycloak, 'configure_token_settings'), \
+         patch.object(Keycloak.time, 'monotonic', side_effect=lambda: now[0]):
+        with pytest.raises(RuntimeError):
+            Keycloak.configure_keycloak(users)
