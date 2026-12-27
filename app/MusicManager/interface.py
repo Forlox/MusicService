@@ -8,6 +8,8 @@ def _get_cursor(sql):
     return sql.cursor()
 
 def get_track_by_id(sql, id, normalise=True):
+    if id < -(2 ** 63) or id >= 2 ** 63:
+        return None
     cursor = _get_cursor(sql)
     if normalise:
         cursor.execute("""
@@ -47,15 +49,17 @@ def search_tracks(sql, query, page=1, page_size=50):
     if not words:
         return []
 
-    sql.create_function('casefold', 1, lambda value: str(value).casefold() if value is not None else '')
-    condition = "(instr(casefold(title), ?) > 0 OR instr(casefold(author), ?) > 0 OR instr(casefold(album), ?) > 0 OR instr(casefold(year), ?) > 0)"
-    conditions = ' AND '.join([condition] * len(words))
-    params = [word for word in words for _ in range(4)]
+    def matches(title, author, album, year):
+        fields = [str(value).casefold() if value is not None else '' for value in (title, author, album, year)]
+        return all(any(word in field for field in fields) for word in words)
+
+    sql.create_function('search_matches', 4, matches)
+    conditions = "search_matches(title, author, album, year)"
     cursor = _get_cursor(sql)
 
     page = max(page, 1)
     if page > 1:
-        cursor.execute(f"SELECT COUNT(*) FROM tracks WHERE {conditions}", params)
+        cursor.execute(f"SELECT COUNT(*) FROM tracks WHERE {conditions}")
         total = cursor.fetchone()[0]
         max_page = max(1, (total + page_size - 1) // page_size)
         page = min(page, max_page)
@@ -63,7 +67,7 @@ def search_tracks(sql, query, page=1, page_size=50):
     cursor.execute(f"""
         SELECT id, title, author, album, year FROM tracks
         WHERE {conditions} ORDER BY title LIMIT ? OFFSET ?
-    """, params + [page_size, (page - 1) * page_size])
+    """, [page_size, (page - 1) * page_size])
     return [dict(row) for row in cursor.fetchall()]
 
 def organize_files(sql, printLogs=False):

@@ -83,3 +83,21 @@ def test_catalog_error_does_not_expose_details(catalog, caplog):
     assert response.status_code == 500
     assert response.json()['detail'] == 'Catalog error'
     assert 'private database detail' not in response.text + caplog.text
+
+
+def test_out_of_range_sqlite_id_is_not_found(catalog):
+    client, _ = catalog
+
+    assert client.get('/tracks/9223372036854775808').status_code == 404
+    assert client.get('/tracks/-9223372036854775809').status_code == 404
+
+
+def test_search_handles_many_words(catalog):
+    client, _ = catalog
+
+    response = client.get('/tracks/search', params={'query': ' '.join(['ночной'] * 1050)})
+    missing = client.get('/tracks/search', params={'query': ' '.join(['ночной'] * 1050 + ['несовпадение'])})
+
+    assert response.status_code == 200
+    assert [row['id'] for row in response.json()] == [1]
+    assert missing.status_code == 200 and missing.json() == []
