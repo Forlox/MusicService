@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app):
     from logging_config import configure_logging
-    from Database import open_connection
+    from Database import open_connection, repair_positions
     from Users.Users import Users
     from MusicManager.MusicManager import MusicManager, Music_DB_Manager
     from Playlist.Playlist import Playlist
@@ -32,6 +32,14 @@ async def lifespan(app):
     try:
         for manager in (Users(sql), Music_DB_Manager(sql), Playlist(sql), Queue(sql)):
             manager.create_sql_tables()
+        sql.execute("BEGIN IMMEDIATE")
+        try:
+            repair_positions(sql, 'queue_tracks', 'queue_id', 'id')
+            repair_positions(sql, 'playlist_tracks', 'playlist_id', 'track_id')
+            sql.commit()
+        except BaseException:
+            sql.rollback()
+            raise
         configure_keycloak(UserManager(sql))
         MusicManager(sql).organize_files()
     finally:

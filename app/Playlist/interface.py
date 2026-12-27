@@ -123,22 +123,17 @@ def list_playlists(sql, current_user: dict = None):
     for pl in playlists:
         pl["owners"] = json.loads(pl["owners"])
 
+    if current_user is not None:
+        user_id = current_user.get("sub")
+        is_admin = "admin" in current_user.get("realm_access", {}).get("roles", [])
+        if not is_admin:
+            playlists = [playlist for playlist in playlists if user_id in playlist["owners"]]
+
     owner_ids = {uid for pl_ in playlists for uid in pl_["owners"]}
     logins = _get_logins(sql, list(owner_ids))
     for pl in playlists:
         pl["owners_logins"] = [logins.get(uid) for uid in pl["owners"]]
-
-    if current_user is None: return playlists
-
-    user_id = current_user.get("sub")
-    is_admin = "admin" in current_user.get("realm_access", {}).get("roles", [])
-
-    if is_admin: return playlists
-
-    return [
-        playlist for playlist in playlists
-        if user_id in playlist["owners"]
-    ]
+    return playlists
 
 def track_list(sql, playlist_id):
     cursor = _get_cursor(sql)
@@ -155,6 +150,6 @@ def track_list(sql, playlist_id):
         FROM playlist_tracks pt
         JOIN tracks t ON pt.track_id = t.id
         WHERE pt.playlist_id = ?
-        ORDER BY pt.position ASC, pt.added_at ASC
+        ORDER BY pt.position ASC, pt.track_id ASC
     """, (playlist_id,))
     return [dict(row) for row in cursor.fetchall()]

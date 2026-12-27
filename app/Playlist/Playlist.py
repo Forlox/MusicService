@@ -1,4 +1,4 @@
-from Database import transaction
+from Database import transaction, existing_tracks, repair_positions
 import json
 import logging
 
@@ -108,6 +108,7 @@ class Playlist:
         if not cursor.fetchone():
             return f"Плейлист с id {playlist_id} не найден"
 
+        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'track_id')
         cursor.execute(
             "SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = ?",
             (playlist_id,)
@@ -117,28 +118,18 @@ class Playlist:
         added = 0
         not_added = []
 
+        valid = existing_tracks(self.sql, track_ids)
         for track_id in track_ids:
-            if track_id == 0:
-                continue
-
-            cursor.execute(
-                "SELECT 1 FROM tracks WHERE id = ?",
-                (track_id,)
-            )
-            if not cursor.fetchone():
+            if track_id not in valid:
                 not_added.append(track_id)
                 continue
 
-            max_pos += 1
             cursor.execute(
-                """
-                INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position)
-                VALUES (?, ?, ?)
-                """,
-                (playlist_id, track_id, max_pos)
+                "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_id, position) VALUES (?, ?, ?)",
+                (playlist_id, track_id, max_pos + 1)
             )
-
             if cursor.rowcount:
+                max_pos += 1
                 added += 1
 
         logger.info(f"В плейлист {playlist_id} добавлено треков: {added}, не найдено: {len(not_added)}")
@@ -146,6 +137,7 @@ class Playlist:
 
     @transaction
     def remove_track(self, playlist_id, track_id):
+        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'track_id')
         cursor = self.sql.cursor()
 
         # Проверка существования
