@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -9,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasicCredentials
-from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
+from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError, KeycloakPostError
 from Authentication.Auth import basic_scheme, keycloak_openid
 from api.routers.tracks_router import track_router
 from api.routers.users_router import user_router
@@ -81,6 +82,16 @@ async def get_token(credentials: HTTPBasicCredentials = Depends(basic_scheme)):
     except KeycloakAuthenticationError:
         logger.warning("Неудачная попытка входа")
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    except KeycloakPostError as e:
+        try:
+            body = json.loads(e.response_body or b'')
+        except (ValueError, TypeError, UnicodeDecodeError):
+            body = None
+        if e.response_code == 400 and isinstance(body, dict) and body.get('error') == 'invalid_grant':
+            logger.warning("Неудачная попытка входа")
+            raise HTTPException(status_code=401, detail="Invalid credentials") from e
+        logger.warning("Сервис аутентификации недоступен")
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
     except KeycloakError:
         logger.warning("Сервис аутентификации недоступен")
         raise HTTPException(status_code=503, detail="Authentication service unavailable")

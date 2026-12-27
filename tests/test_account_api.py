@@ -59,3 +59,26 @@ def test_login_rejects_malformed_provider_responses_without_leaking(caplog):
         response = client.post('/token', auth=('name', 'password'))
     assert response.status_code == 502
     assert 'raw-secret' not in response.text + caplog.text
+
+
+def test_invalid_grant_from_sdk_is_unauthorized(caplog):
+    from unittest.mock import Mock
+    from keycloak.exceptions import KeycloakPostError, raise_error_from_response
+    import pytest
+
+    client = TestClient(app)
+    for body, expected in [
+        (b'{"error":"invalid_grant","error_description":"secret provider text"}', 401),
+        (b'{"error":"invalid_client","error_description":"secret provider text"}', 503),
+        (b'not-json-secret', 503),
+    ]:
+        provider_response = Mock(status_code=400, content=body)
+        import json
+        provider_response.json.side_effect = lambda body=body: json.loads(body)
+        with pytest.raises(KeycloakPostError) as sdk_error:
+            raise_error_from_response(provider_response, KeycloakPostError)
+        with patch('api.api.keycloak_openid.token', side_effect=sdk_error.value):
+            response = client.post('/token', auth=('name', 'password'))
+        assert response.status_code == expected
+        assert 'secret' not in response.text
+    assert 'secret' not in caplog.text
