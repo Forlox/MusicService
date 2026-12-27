@@ -1,4 +1,5 @@
 import os
+from threading import local
 from fastapi import Depends, HTTPException, status
 from Database import get_connection
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials
@@ -17,19 +18,27 @@ KEYCLOAK_CLIENT_ID = os.getenv("KEYCLOAK_CLIENT_ID", "admin-cli")
 KEYCLOAK_CLIENT_SECRET = os.getenv("KEYCLOAK_CLIENT_SECRET", None)
 
 # Клиенты Keycloak
-keycloak_openid = KeycloakOpenID(
-    server_url=KEYCLOAK_SERVER_URL,
-    client_id=KEYCLOAK_CLIENT_ID,
-    realm_name=KEYCLOAK_REALM,
-    client_secret_key=KEYCLOAK_CLIENT_SECRET,
-)
+class OpenIDClient:
+    def __init__(self):
+        self.storage = local()
+
+    def __getattr__(self, name):
+        if not hasattr(self.storage, 'client'):
+            self.storage.client = KeycloakOpenID(
+                server_url=KEYCLOAK_SERVER_URL,
+                client_id=KEYCLOAK_CLIENT_ID,
+                realm_name=KEYCLOAK_REALM,
+                client_secret_key=KEYCLOAK_CLIENT_SECRET,
+            )
+        return getattr(self.storage.client, name)
+
 
 class AdminClient:
     def __init__(self):
-        self.client = None
+        self.storage = local()
 
     def connect(self):
-        self.client = KeycloakAdmin(
+        self.storage.client = KeycloakAdmin(
             server_url=KEYCLOAK_SERVER_URL,
             username=os.getenv("KEYCLOAK_ADMIN_USERNAME"),
             password=os.getenv("KEYCLOAK_ADMIN_PASSWORD"),
@@ -42,8 +51,12 @@ class AdminClient:
         )
 
     def __getattr__(self, name):
-        return getattr(self.client, name)
+        if not hasattr(self.storage, 'client'):
+            self.connect()
+        return getattr(self.storage.client, name)
 
+
+keycloak_openid = OpenIDClient()
 keycloak_admin = AdminClient()
 
 # Схемы извлечения учётных данных
