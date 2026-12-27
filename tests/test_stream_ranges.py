@@ -74,3 +74,84 @@ def test_outside_library_and_missing_file_are_denied(player, tmp_path):
     assert error.value.status_code == 404
     path.unlink()
     assert client.get('/').status_code == 404
+
+
+def test_multiple_range_headers_are_ignored(player):
+    client, _ = player
+    response = client.get('/', headers=[('Range', 'bytes=0-0'), ('Range', 'bytes=2-3')])
+
+    assert response.status_code == 200
+    assert response.content == b'0123456789'
+
+
+def test_range_unit_is_case_insensitive(player):
+    client, _ = player
+    response = client.get('/', headers={'Range': 'ByTeS=0-0'})
+
+    assert response.status_code == 206
+    assert response.content == b'0'
+
+
+def test_stream_uses_open_file_after_path_changes(player, tmp_path, monkeypatch):
+    from starlette.requests import Request
+    _, path = player
+    original = tmp_path / 'original.wav'
+    original.write_bytes(b'original')
+    real_open = Path.open
+    handles = []
+
+    def open_original(file_path, *args, **kwargs):
+        handle = real_open(original, *args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(Path, 'open', open_original)
+    request = Request({'type': 'http', 'headers': []})
+    response = streaming.stream_file(str(path), request)
+    with real_open(path, 'wb') as changed:
+        changed.write(b'replacement')
+
+    import asyncio
+    async def read():
+        return b''.join([chunk async for chunk in response.body_iterator])
+
+    assert asyncio.run(read()) == b'original'
+    assert response.headers['content-length'] == '8'
+    assert len(handles) == 1 and handles[0].closed
+
+
+def test_unsatisfiable_range_closes_file(player, monkeypatch):
+    from starlette.requests import Request
+    _, path = player
+    real_open = Path.open
+    handles = []
+
+    def capture(file_path, *args, **kwargs):
+        handle = real_open(file_path, *args, **kwargs)
+        handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(Path, 'open', capture)
+    request = Request({'type': 'http', 'headers': [(b'range', b'bytes=100-')]})
+    with pytest.raises(Exception) as error:
+        streaming.stream_file(str(path), request)
+    assert error.value.status_code == 416
+    assert handles[0].closed
+
+
+def test_stream_closes_file_on_disconnect(player):
+    import asyncio
+    from starlette.requests import Request
+    _, path = player
+    scope = {'type': 'http', 'headers': [], 'asgi': {'spec_version': '2.4'}}
+    response = streaming.stream_file(str(path), Request(scope))
+
+    async def receive():
+        return {'type': 'http.disconnect'}
+
+    async def send(message):
+        raise OSError('disconnected')
+
+    with pytest.raises(Exception):
+        asyncio.run(response(scope, receive, send))
+    assert response.file.closed
