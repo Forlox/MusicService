@@ -6,7 +6,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 
 import MusicManager.interface as music
-from Authentication.Auth import get_current_user, require_roles, require_active_user, get_admin_user
+from Authentication.Auth import get_current_user, require_roles, require_active_user
 from MusicManager.FileManager import ALLOWED_EXTENSIONS
 from MusicManager.MusicManager import MusicManager
 

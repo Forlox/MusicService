@@ -3,8 +3,8 @@ import logging
 import time
 from functools import wraps
 from threading import RLock
-from typing import Optional, List, Dict, Any
-from fastapi import HTTPException, status
+from typing import Optional, List, Dict
+from fastapi import HTTPException
 from keycloak.exceptions import KeycloakError
 
 from Authentication.Auth import keycloak_admin, keycloak_openid, KEYCLOAK_CLIENT_ID
@@ -371,7 +371,7 @@ class UserManager:
         """Возвращает пользователя из Keycloak"""
         kc_user = self._get_keycloak_user(keycloak_id)
         if not kc_user:
-            raise HTTPException(status_code=404, detail="User not found") #TODO поломано: при /users/roles дает эту ошибку
+            raise HTTPException(status_code=404, detail="User not found")
 
         roles = keycloak_admin.get_realm_roles_of_user(keycloak_id)
         kc_user["roles"] = [role["name"] for role in roles]

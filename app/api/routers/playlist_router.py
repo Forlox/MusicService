@@ -1,5 +1,5 @@
 from Database import get_connection
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends
 import logging
 
 from Authentication.Auth import get_current_user, require_active_user
