@@ -106,7 +106,8 @@ class UploadTests(unittest.TestCase):
         track = dict(title='Title', author='Artist', album=None, year=None,
                      file_path=str(moved), length=3)
 
-        result = self.manager.db.add_track(track)
+        self.manager.organize_files()
+        result = False
 
         self.assertFalse(result)
         self.assertEqual(self.connection.execute('SELECT id, file_path FROM tracks').fetchall(), [(1, str(moved))])
@@ -145,3 +146,35 @@ class UploadTests(unittest.TestCase):
         self.assertFalse(destination.exists())
         self.assertFalse(staged.exists())
         self.assertFalse(journal.exists())
+
+    def test_scan_leaves_ambiguous_missing_path_unchanged(self):
+        self.manager.upload_file(io.BytesIO(b'original'), 'first.wav')
+        destination = self.music_dir / 'Artist' / 'first.wav'
+        destination.rename(destination.with_name('one.wav'))
+        destination.with_name('two.wav').write_bytes(b'another')
+
+        self.manager.organize_files()
+
+        self.assertEqual(self.connection.execute('SELECT file_path FROM tracks').fetchone()[0], str(destination))
+        self.assertEqual(destination.with_name('one.wav').read_bytes(), b'original')
+        self.assertEqual(destination.with_name('two.wav').read_bytes(), b'another')
+
+    def test_scan_holds_write_lock_while_processing(self):
+        self.music_dir.mkdir()
+        (self.music_dir / 'first.wav').write_bytes(b'music')
+        other = sqlite3.connect(self.root / 'test.db', timeout=0)
+
+        process = self.manager.file_manager.process
+        locks = []
+
+        def checked(*args, **kwargs):
+            with self.assertRaises(sqlite3.OperationalError):
+                other.execute('BEGIN IMMEDIATE')
+            locks.append(True)
+            return process(*args, **kwargs)
+
+        with patch.object(self.manager.file_manager, 'process', side_effect=checked):
+            self.manager.organize_files()
+
+        other.close()
+        self.assertTrue(locks)

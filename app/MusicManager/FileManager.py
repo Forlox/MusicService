@@ -1,5 +1,5 @@
 from pathlib import Path, PureWindowsPath
-import mutagen, shutil, time
+import mutagen, os
 import logging
 import ntpath
 import re
@@ -120,12 +120,15 @@ class FileManager:
             return
         if not organize:
             pass
-        elif file != new_path and not new_path.exists():
-            shutil.move(file, new_path)
-            logger.debug(f"Файл перемещен: {file} -> {new_path}")
-        elif file != new_path:  # не перезаписываем другой трек с тем же именем.
-            new_path = file
-            logger.debug(f"Файл оставлен на месте (уже существует): {file}")
+        elif file != new_path:
+            try:
+                os.link(file, new_path)
+            except FileExistsError:
+                new_path = file
+                logger.debug(f"Файл оставлен на месте (уже существует): {file}")
+            else:
+                file.unlink()
+                logger.debug(f"Файл перемещен: {file} -> {new_path}")
 
         return {
             "title": title,

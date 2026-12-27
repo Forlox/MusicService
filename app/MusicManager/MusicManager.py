@@ -1,4 +1,4 @@
-from MusicManager.FileManager import FileManager, MUSIC_DIR
+from MusicManager.FileManager import FileManager, MUSIC_DIR, scan
 from Database import transaction
 from pathlib import Path
 import os
@@ -17,13 +17,28 @@ class MusicManager:
     # TODO Если начнет нагружать при большом кол-ве треков, то придется оптимизировать (щас оно часто проходит по ВСЕМ трекам)
     def organize_files(self, printLogs=False):
         self.recover_files()
-        for track in self.file_manager.run():
-            add = self.db.add_track(track)
-            if printLogs:
-                if add:
-                    logger.info(f"Добавлен в БД: {track['title']} | {track['author']} | {track['album']} | {track['year']} | {track['length']} сек")
-                else:
-                    logger.info(f"Уже существует: {track['title']} | {track['author']} | {track['album']} | {track['year']} | {track['length']} сек")
+        self.db.sql.execute("BEGIN IMMEDIATE")
+        try:
+            MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+            candidates = []
+            counts = {}
+            for file in scan(MUSIC_DIR):
+                track = self.file_manager.process(file, organize=False)
+                if track:
+                    key = (track['title'], track['author'], track['album'], track['year'])
+                    counts[key] = counts.get(key, 0) + 1
+                    candidates.append((file, key))
+
+            for file, key in candidates:
+                track = self.file_manager.process(file)
+                if track:
+                    added = self.db._add_track(track, reconcile=counts[key] == 1)
+                    if printLogs:
+                        logger.info(f"{'Добавлен в БД' if added else 'Уже существует'}: {track['title']}")
+            self.db.sql.commit()
+        except BaseException:
+            self.db.sql.rollback()
+            raise
 
     def staging_dir(self):
         return MUSIC_DIR.parent / '.music-staging'
@@ -125,37 +140,19 @@ class MusicManager:
                 logger.error(f"Не удалось очистить временный файл {staged}: {e}")
 
     def add_music_file(self, file_path, printLogs=False):
-        from pathlib import Path
         file_path = Path(file_path)
-
-        if not file_path.exists():
-            if printLogs:
-                logger.warning(f"Файл не найден: {file_path}")
+        if not file_path.exists() or file_path.suffix.lower() not in FileManager.EXTENSIONS:
             return False
 
-        if file_path.suffix.lower() not in FileManager.EXTENSIONS:
-            if printLogs:
-                logger.warning(f"Неподдерживаемый формат файла: {file_path.suffix}")
-            return False
-
-        track = self.file_manager.process(file_path)
-
-        if track:
-            add = self.db.add_track(track)
-
-            if printLogs:
-                if add:
-                    logger.info(
-                        f"Добавлен в БД: {track['title']} | {track['author']} | {track['album']} | {track['year']} | {track['length']} сек")
-                else:
-                    logger.info(
-                        f"Уже существует: {track['title']} | {track['author']} | {track['album']} | {track['year']} | {track['length']} сек")
-
-            return add
-        else:
-            if printLogs:
-                logger.warning(f"Не удалось обработать файл: {file_path}")
-            return False
+        self.db.sql.execute("BEGIN IMMEDIATE")
+        try:
+            track = self.file_manager.process(file_path)
+            result = self.db._add_track(track) if track else False
+            self.db.sql.commit()
+            return result
+        except BaseException:
+            self.db.sql.rollback()
+            raise
 
     def delete_track(self, track_id, printLogs=False):
         staging = self.staging_dir()
@@ -246,6 +243,9 @@ class Music_DB_Manager:
 
     @transaction
     def add_track(self, data):
+        return self._add_track(data)
+
+    def _add_track(self, data, reconcile=False):
         cursor = self.sql.execute("""
         SELECT title, author, album, year, length FROM tracks WHERE file_path = ?
         """, (data["file_path"],))
@@ -264,7 +264,7 @@ class Music_DB_Manager:
         WHERE title = ? AND author = ? AND album IS ? AND year IS ?
         """, (data["title"], data["author"], data["album"], data["year"])).fetchall()
         if matches:
-            if len(matches) == 1 and not Path(matches[0][1]).exists():
+            if reconcile and len(matches) == 1 and not Path(matches[0][1]).exists():
                 self.sql.execute("UPDATE tracks SET file_path = ? WHERE id = ?", (data["file_path"], matches[0][0]))
             return False
 
