@@ -88,3 +88,28 @@ def test_provider_lookup_failure_keeps_local_user(manager):
 
     assert error.value.status_code == 503
     assert manager.local.get_user_by_keycloak_id('id') is not None
+
+
+def test_missing_location_after_create_requires_reconciliation(manager, caplog):
+    manager.keycloak.create_user.side_effect = KeyError('Location: secret12')
+
+    with pytest.raises(HTTPException) as error:
+        manager.create_user('name', 'secret12')
+
+    assert error.value.status_code == 502
+    assert 'reconciliation' in error.value.detail
+    assert 'secret12' not in caplog.text
+    manager.keycloak.delete_user.assert_not_called()
+    manager.keycloak.set_user_password.assert_not_called()
+    assert manager.local.get_user_by_keycloak_id('id') is None
+
+
+def test_lost_create_response_requires_reconciliation(manager):
+    manager.keycloak.create_user.side_effect = KeycloakError('private', response_code=503)
+
+    with pytest.raises(HTTPException) as error:
+        manager.create_user('name', 'secret12')
+
+    assert error.value.status_code == 502
+    assert 'reconciliation' in error.value.detail
+    manager.keycloak.delete_user.assert_not_called()

@@ -118,20 +118,31 @@ class UserManager:
                 raise HTTPException(status_code=409, detail="Username already exists")
             if email and self.keycloak.get_users({"email": email, "exact": True}):
                 raise HTTPException(status_code=409, detail="Email already exists")
+        except KeycloakError as e:
+            logger.warning("Не удалось проверить пользователя в Keycloak")
+            raise provider_error(e) from e
 
-            user_data = {
-                "username": username,
-                "enabled": False,
-                "firstName": first_name,
-                "lastName": last_name,
-                "emailVerified": False,
-            }
-            if email:
-                user_data["email"] = email
+        user_data = {
+            "username": username,
+            "enabled": False,
+            "firstName": first_name,
+            "lastName": last_name,
+            "emailVerified": False,
+        }
+        if email:
+            user_data["email"] = email
+
+        try:
             new_user = self.keycloak.create_user(user_data, exist_ok=False)
         except KeycloakError as e:
-            logger.warning("Не удалось создать пользователя в Keycloak")
-            raise provider_error(e) from e
+            code = e.response_code
+            if code and 400 <= code < 500 and code != 429:
+                raise provider_error(e) from e
+            logger.error("Результат создания в Keycloak неизвестен; требуется сверка")
+            raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
+        except Exception as e:
+            logger.error("Результат создания в Keycloak неизвестен; требуется сверка")
+            raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
 
         keycloak_id = new_user.get("id") if isinstance(new_user, dict) else new_user
         if not isinstance(keycloak_id, str) or not keycloak_id:
