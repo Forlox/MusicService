@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app):
     from logging_config import configure_logging
-    from Database import Database
+    from Database import open_connection
     from Users.Users import Users
     from MusicManager.MusicManager import MusicManager, Music_DB_Manager
     from Playlist.Playlist import Playlist
@@ -28,14 +28,15 @@ async def lifespan(app):
     from Users.UserManager import UserManager
 
     configure_logging()
+    sql = open_connection()
     try:
-        for manager in (Users(), Music_DB_Manager(), Playlist(), Queue()):
+        for manager in (Users(sql), Music_DB_Manager(sql), Playlist(sql), Queue(sql)):
             manager.create_sql_tables()
-        configure_keycloak(UserManager())
-        MusicManager().organize_files()
-        yield
+        configure_keycloak(UserManager(sql))
+        MusicManager(sql).organize_files()
     finally:
-        Database().close_connection()
+        sql.close()
+    yield
 
 app = FastAPI(lifespan=lifespan)
 

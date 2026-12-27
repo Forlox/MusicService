@@ -1,7 +1,8 @@
 import asyncio
 import sys
+import sqlite3
+import tempfile
 import unittest
-from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -14,36 +15,61 @@ from Authentication import Keycloak
 
 
 class StartupTests(unittest.TestCase):
-    def test_startup_order_and_shutdown(self):
-        events = []
+    def test_startup_uses_and_closes_own_connection(self):
+        import Database
+        connections = []
+        open_connection = Database.open_connection
 
-        class Tables:
-            def create_sql_tables(self):
-                events.append('table')
-
-        class Music:
-            def organize_files(self):
-                events.append('music')
+        def connect():
+            connection = open_connection()
+            connections.append(connection)
+            return connection
 
         async def run():
             async with app.router.lifespan_context(app):
-                events.append('ready')
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connections[0].execute('SELECT 1')
 
-        tables = ['Users.Users.Users', 'MusicManager.MusicManager.Music_DB_Manager',
-                  'Playlist.Playlist.Playlist', 'Queue.Queue.Queue']
-        with ExitStack() as stack:
-            for name in tables:
-                stack.enter_context(patch(name, Tables))
-            stack.enter_context(patch('logging_config.configure_logging'))
-            stack.enter_context(patch('Users.UserManager.UserManager'))
-            stack.enter_context(patch('MusicManager.MusicManager.MusicManager', Music))
-            stack.enter_context(patch('Authentication.Keycloak.configure_keycloak',
-                                      side_effect=lambda users: events.append('keycloak')))
-            stack.enter_context(patch('Database.Database.close_connection',
-                                      side_effect=lambda: events.append('close')))
-            asyncio.run(run())
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(Database, 'DB_PATH', str(Path(tmp) / 'test.db')), \
+                 patch.object(Database, 'open_connection', side_effect=connect), \
+                 patch.object(Keycloak, 'configure_keycloak'), \
+                 patch('MusicManager.MusicManager.MusicManager.organize_files'):
+                asyncio.run(run())
 
-        self.assertEqual(events, ['table'] * 4 + ['keycloak', 'music', 'ready', 'close'])
+            connection = sqlite3.connect(str(Path(tmp) / 'test.db'))
+            tables = connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            connection.close()
+            self.assertIn(('tracks',), tables)
+
+            from Playlist.interface import list_playlists
+            connection = sqlite3.connect(str(Path(tmp) / 'test.db'))
+            connection.row_factory = sqlite3.Row
+            playlists = list_playlists(connection, {'sub': 'user'})
+            connection.close()
+
+            self.assertEqual(playlists, [])
+
+    def test_request_connections_are_isolated_and_closed(self):
+        import Database
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(Database, 'DB_PATH', str(Path(tmp) / 'test.db')):
+                first = Database.get_connection()
+                second = Database.get_connection()
+                writer = next(first)
+                reader = next(second)
+                writer.execute('CREATE TABLE items (id INTEGER)')
+                writer.execute('INSERT INTO items VALUES (1)')
+
+                self.assertEqual(reader.execute('SELECT count(*) FROM items').fetchone()[0], 0)
+                first.close()
+                second.close()
+
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    writer.execute('SELECT 1')
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    reader.execute('SELECT 1')
 
     def test_retries_server_errors_in_each_startup_step(self):
         events = []

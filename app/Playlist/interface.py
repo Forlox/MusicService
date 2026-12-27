@@ -5,15 +5,14 @@ from Playlist.Playlist import Playlist
 
 logger = logging.getLogger(__name__)
 
-pl = Playlist()
-def _get_cursor():
-    return pl.sql.cursor()
+def _get_cursor(sql):
+    return sql.cursor()
 
-def _get_logins(keycloak_ids):
+def _get_logins(sql, keycloak_ids):
     """Возвращает {keycloak_id: login} для переданных id"""
     if not keycloak_ids:
         return {}
-    cursor = _get_cursor()
+    cursor = _get_cursor(sql)
     placeholders = ",".join("?" * len(keycloak_ids))
     cursor.execute(
         f"SELECT keycloak_id, login FROM users WHERE keycloak_id IN ({placeholders})",
@@ -21,8 +20,9 @@ def _get_logins(keycloak_ids):
     )
     return {row["keycloak_id"]: row["login"] for row in cursor.fetchall()}
 
-def check_owner_permission(playlist_id: int, current_user: dict):
+def check_owner_permission(sql, playlist_id: int, current_user: dict):
     """Проверяет, является ли пользователь владельцем плейлиста (кроме админов)"""
+    pl = Playlist(sql)
     try:
         owners = pl.get_owners(playlist_id)
         user_id = current_user.get("sub")
@@ -44,7 +44,8 @@ def check_owner_permission(playlist_id: int, current_user: dict):
         )
 
 
-def create(name, owner_id=None, track_ids=None):
+def create(sql, name, owner_id=None, track_ids=None):
+    pl = Playlist(sql)
     playlist_id, not_added = pl.create(name, owner_id, track_ids)
 
     return {
@@ -57,13 +58,16 @@ def create(name, owner_id=None, track_ids=None):
         )
     }
 
-def delete(playlist_id: int):
+def delete(sql, playlist_id: int):
+    pl = Playlist(sql)
     return {"message": pl.delete(playlist_id)}
 
-def add_owner(playlist_id, user_id):
+def add_owner(sql, playlist_id, user_id):
+    pl = Playlist(sql)
     return {"added": pl.add_owner(playlist_id, user_id)}
 
-def add_tracks(playlist_id, track_ids):
+def add_tracks(sql, playlist_id, track_ids):
+    pl = Playlist(sql)
     added, not_added = pl.add_tracks(playlist_id, track_ids)
 
     return {
@@ -71,35 +75,40 @@ def add_tracks(playlist_id, track_ids):
         "not_added": not_added
     }
 
-def remove_track(playlist_id, track_id):
+def remove_track(sql, playlist_id, track_id):
+    pl = Playlist(sql)
     return {"removed": pl.remove_track(playlist_id, track_id)}
 
-def rename(playlist_id, new_name):
+def rename(sql, playlist_id, new_name):
+    pl = Playlist(sql)
     return {"renamed": pl.rename(playlist_id, new_name)}
 
-def set_main_owner(playlist_id, user_id):
+def set_main_owner(sql, playlist_id, user_id):
+    pl = Playlist(sql)
     return {"changed": pl.set_main_owner(playlist_id, user_id)}
 
-def get_owners(playlist_id):
+def get_owners(sql, playlist_id):
+    pl = Playlist(sql)
     owners = pl.get_owners(playlist_id)
-    logins = _get_logins(owners)
+    logins = _get_logins(sql, owners)
     return {
         "owners": owners,
         "owners_logins": [logins.get(user_id) for user_id in owners],
     }
 
-def get_main_owner(playlist_id):
+def get_main_owner(sql, playlist_id):
+    pl = Playlist(sql)
     owners = pl.get_owners(playlist_id)
     main_owner = owners[0] if owners else None
-    logins = _get_logins([main_owner]) if main_owner else {}
+    logins = _get_logins(sql, [main_owner]) if main_owner else {}
     return {
         "owner": main_owner,
         "owner_logins": logins.get(main_owner) if main_owner else None,
     }
 
-def list_playlists(current_user: dict = None):
+def list_playlists(sql, current_user: dict = None):
     """Возвращает плейлисты. Обычный пользователь видит только свои, админ - все"""
-    cursor = _get_cursor()
+    cursor = _get_cursor(sql)
     cursor.execute("""
         SELECT p.id, p.name, p.owners, p.created_at, 
                COUNT(pt.track_id) as track_count
@@ -115,7 +124,7 @@ def list_playlists(current_user: dict = None):
         pl["owners"] = json.loads(pl["owners"])
 
     owner_ids = {uid for pl_ in playlists for uid in pl_["owners"]}
-    logins = _get_logins(list(owner_ids))
+    logins = _get_logins(sql, list(owner_ids))
     for pl in playlists:
         pl["owners_logins"] = [logins.get(uid) for uid in pl["owners"]]
 
@@ -131,8 +140,8 @@ def list_playlists(current_user: dict = None):
         if user_id in playlist["owners"]
     ]
 
-def track_list(playlist_id):
-    cursor = _get_cursor()
+def track_list(sql, playlist_id):
+    cursor = _get_cursor(sql)
     cursor.execute("""
         SELECT 
             t.id,

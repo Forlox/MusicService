@@ -41,12 +41,9 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(len(files.safe_folder('a' * 150)), 100)
 
     def test_existing_path_updates_metadata_without_changing_id(self):
-        manager = Music_DB_Manager.__new__(Music_DB_Manager)
         connection = sqlite3.connect(':memory:')
-        patcher = patch('MusicManager.MusicManager.Database.sql_connect', return_value=connection)
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.addCleanup(connection.close)
+        manager = Music_DB_Manager(connection)
         manager.create_sql_tables()
         old = dict(title='Unknown', author='Unknown', album=None, year=None,
                    file_path='song.wav', length=1)

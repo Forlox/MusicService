@@ -17,9 +17,9 @@ ROLE_DESCRIPTIONS = {
 
 
 class UserManager:
-    def __init__(self):
+    def __init__(self, sql):
         self.keycloak = keycloak_admin
-        self.local = Users()
+        self.local = Users(sql)
         self.openid = keycloak_openid
 
     def _ensure_roles_exist(self):

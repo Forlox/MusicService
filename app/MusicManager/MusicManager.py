@@ -1,5 +1,4 @@
 from MusicManager.FileManager import FileManager
-from Database import Database
 from pathlib import Path
 import os
 import logging
@@ -7,8 +6,8 @@ import logging
 logger = logging.getLogger(__name__)
 
 class MusicManager:
-    def __init__(self):
-        self.db = Music_DB_Manager()
+    def __init__(self, sql):
+        self.db = Music_DB_Manager(sql)
         self.file_manager = FileManager()
 
     # TODO Если начнет нагружать при большом кол-ве треков, то придется оптимизировать (щас оно часто проходит по ВСЕМ трекам)
@@ -93,12 +92,8 @@ class MusicManager:
 
 
 class Music_DB_Manager:
-    def __init__(self):
-        pass
-
-    @property
-    def sql(self):
-        return Database().sql_connect()
+    def __init__(self, sql):
+        self.sql = sql
 
     def create_sql_tables(self):
         self.sql.executescript("""

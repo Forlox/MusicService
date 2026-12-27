@@ -1,16 +1,11 @@
-from Database import Database
 import json
 import logging
 
 logger = logging.getLogger(__name__)
 
 class Playlist:
-    def __init__(self):
-        pass
-
-    @property
-    def sql(self):
-        return Database().sql_connect()
+    def __init__(self, sql):
+        self.sql = sql
 
     def create_sql_tables(self):
         self.sql.executescript("""

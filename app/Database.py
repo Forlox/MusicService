@@ -3,37 +3,23 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-class Database: # Синглтон для подключения к БД
-    instance, connection = None, None
+DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DB.db")
 
-    def __new__(cls):
-        if cls.instance is None:
-            cls.instance = super().__new__(cls)
-        return cls.instance
+def open_connection():
+    connection = sqlite3.connect(DB_PATH, timeout=5, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
 
-    def sql_connect(self):
-        if self.connection is None:
-            # Чтоб другие классы видели БД
-            base_dir = os.path.dirname(os.path.abspath(__file__))
-            db_path = os.path.join(base_dir, "DB.db")
-            self.connection = sqlite3.connect(db_path, check_same_thread=False) # Синглтон лишний, надо под фастапи подстраиваться
-
-            self.connection.row_factory = sqlite3.Row
-            self.connection.execute("PRAGMA foreign_keys = ON")
-            logger.info(f"Подключение к БД открыто: {db_path}")
-        return self.connection
-
-    def close_connection(self):
-        if self.connection:
-            self.connection.close()
-            self.connection = None
-            logger.info("Подключение к БД закрыто")
+def get_connection():
+    connection = open_connection()
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 def sql_console():
-    base_dir = os.path.dirname(os.path.realpath(__file__))
-    db_path = os.path.join(base_dir, "DB.db")
-
-    sql = sqlite3.connect(db_path)
+    sql = open_connection()
     cursor = sql.cursor()
 
     cursor.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
@@ -60,6 +46,3 @@ def sql_console():
             logger.error(f"Ошибка SQL: {e}")
             print("Ошибка:", e)
     sql.close()
-
-if __name__ == "__main__":
-    sql_console()

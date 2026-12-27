@@ -1,3 +1,4 @@
+from Database import get_connection
 from pathlib import Path
 import shutil
 import logging
@@ -17,28 +18,28 @@ track_router = APIRouter(
 )
 
 @track_router.get("/search", dependencies=[Depends(require_active_user())])
-async def search_tracks(query: str):
-    return music.search_tracks(query)
+async def search_tracks(query: str, sql=Depends(get_connection)):
+    return music.search_tracks(sql, query)
 
 @track_router.get("/{track_id}", dependencies=[Depends(require_active_user())])
-async def get_track_by_id(track_id: int):
-    return music.get_track_by_id(track_id)
+async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
+    return music.get_track_by_id(sql, track_id)
 
 @track_router.get("/album", dependencies=[Depends(require_active_user())])
-async def get_album(album: str, author: str | None = None):
-    return music.get_tracks_by_album(album, author)
+async def get_album(album: str, author: str | None = None, sql=Depends(get_connection)):
+    return music.get_tracks_by_album(sql, album, author)
 
 @track_router.get("/author", dependencies=[Depends(require_active_user())])
-async def get_author_tracks(author: str):
-    return music.get_tracks_by_author(author)
+async def get_author_tracks(author: str, sql=Depends(get_connection)):
+    return music.get_tracks_by_author(sql, author)
 
 @track_router.get('/', dependencies=[Depends(require_active_user())])
-async def track_list():
-    return music.get_track_list()
+async def track_list(sql=Depends(get_connection)):
+    return music.get_track_list(sql)
 
 @track_router.post("/add", dependencies=[Depends(require_roles("upload"))],
                    description="Требует роль upload. Существование файла проверяет по метаданным: название, автор, альбом, год.")
-async def add_music_file(file: UploadFile = File(...)):
+async def add_music_file(file: UploadFile = File(...), sql=Depends(get_connection)):
     extension = Path(file.filename).suffix.lower()
 
     if extension not in ALLOWED_EXTENSIONS:
@@ -55,7 +56,7 @@ async def add_music_file(file: UploadFile = File(...)):
     finally:
         await file.close()
 
-    added = music.add_music_file(destination)
+    added = music.add_music_file(sql, destination)
 
     if not added:
         destination.unlink(missing_ok=True)
@@ -72,7 +73,7 @@ async def add_music_file(file: UploadFile = File(...)):
     }
 
 @track_router.delete("/{track_id}", dependencies=[Depends(require_roles("manage"))])
-async def delete_track(track_id: int):
-    deleted = music.delete_track_by_id(track_id)
+async def delete_track(track_id: int, sql=Depends(get_connection)):
+    deleted = music.delete_track_by_id(sql, track_id)
     logger.info(f"Запрос удаления трека {track_id}: {'удален' if deleted else 'не удален'}")
     return {"deleted": deleted}

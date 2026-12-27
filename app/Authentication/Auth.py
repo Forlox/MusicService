@@ -1,5 +1,6 @@
 import os
 from fastapi import Depends, HTTPException, status
+from Database import get_connection
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials
 from keycloak import KeycloakAdmin, KeycloakOpenID
 from keycloak.exceptions import KeycloakAuthenticationError, KeycloakGetError
@@ -105,20 +106,20 @@ def require_roles(*roles: str):
 
     return checker
 
-def _is_user_activated(user_id: str) -> bool:
+def _is_user_activated(sql, user_id: str) -> bool:
     from Users.Users import Users
-    user = Users().get_user_by_keycloak_id(user_id)
+    user = Users(sql).get_user_by_keycloak_id(user_id)
     return bool(user and user["is_active"])
 
 def require_active_user():
     """Фабрика зависимости: пропускает только активированных пользователей и админов."""
-    async def checker(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
+    async def checker(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)):
         token_data = await get_current_user(credentials)
 
         if has_role(token_data, "admin"):
             return token_data
 
-        if not _is_user_activated(token_data.get("sub")):
+        if not _is_user_activated(sql, token_data.get("sub")):
             raise HTTPException(
                 status_code=403,
                 detail="Account is not activated.",

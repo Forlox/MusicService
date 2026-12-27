@@ -1,17 +1,14 @@
-from Database import Database
 from MusicManager.MusicManager import MusicManager
 import logging
 
 logger = logging.getLogger(__name__)
 
-_manager = MusicManager()
-_db = Database()
 
-def _get_cursor():
-    return _db.sql_connect().cursor()
+def _get_cursor(sql):
+    return sql.cursor()
 
-def get_track_by_id(id, normalise=True):
-    cursor = _get_cursor()
+def get_track_by_id(sql, id, normalise=True):
+    cursor = _get_cursor(sql)
     if normalise:
         cursor.execute("""
         SELECT id, title, author, album, year FROM tracks WHERE id = ?
@@ -21,8 +18,8 @@ def get_track_by_id(id, normalise=True):
     row = cursor.fetchone()
     return dict(row) if row else None
 
-def get_tracks_by_album(album_name, author=None):
-    cursor = _get_cursor()
+def get_tracks_by_album(sql, album_name, author=None):
+    cursor = _get_cursor(sql)
     if author is None:
         cursor.execute("""
         SELECT id, title, author, album, year FROM tracks WHERE album = ? ORDER BY title
@@ -33,16 +30,16 @@ def get_tracks_by_album(album_name, author=None):
         """, (album_name, author, ))
     return [dict(row) for row in cursor.fetchall()]
 
-def get_tracks_by_author(author):
-    cursor = _get_cursor()
+def get_tracks_by_author(sql, author):
+    cursor = _get_cursor(sql)
     cursor.execute("""
     SELECT id, title, author, album, year FROM tracks WHERE author = ? ORDER BY title
     """, (author,))
     return [dict(row) for row in cursor.fetchall()]
 
-def search_tracks(query, page=1, page_size=50):
+def search_tracks(sql, query, page=1, page_size=50):
     """Ищет каждое слово в полях: title, author, album, year"""
-    cursor = _get_cursor()
+    cursor = _get_cursor(sql)
 
     if not query or query.strip() == '':
         return []
@@ -104,40 +101,31 @@ def search_tracks(query, page=1, page_size=50):
     logger.debug(f"Поиск '{query}' (стр. {page}): найдено {len(rows)} треков из {total}")
     return rows
 
-def organize_files(printLogs=False):
+def organize_files(sql, printLogs=False):
     """Организация файлов треков, синхронизация с БД"""
+    _manager = MusicManager(sql)
     _manager.organize_files(printLogs)
 
-def add_music_file(file, printLogs=False):
+def add_music_file(sql, file, printLogs=False):
     """Один конкретный файл организует по папкам и добавляет в БД"""
+    _manager = MusicManager(sql)
     result = _manager.add_music_file(file, printLogs)
     logger.info(f"Добавление файла {file}: {'успешно' if result else 'не добавлен'}")
     return result
 
-def delete_track_by_id(track_id, print_logs=True):
+def delete_track_by_id(sql, track_id, print_logs=True):
+    _manager = MusicManager(sql)
     result = _manager.delete_track(track_id, print_logs)
     return result
 
-def get_track_list():
-    cursor = _get_cursor()
+def get_track_list(sql):
+    cursor = _get_cursor(sql)
     cursor.execute("SELECT id, title, author, album, year FROM tracks")
     return [dict(row) for row in cursor.fetchall()]
 
-def get_track_file_path_by_id(id):
-    track = get_track_by_id(id, normalise=False)
+def get_track_file_path_by_id(sql, id):
+    track = get_track_by_id(sql, id, normalise=False)
     if not track:
         logger.warning(f"Запрошен отсутствующий трек: id={id}")
         return None
     return track['file_path']
-
-if __name__ == "__main__":
-    result = search_tracks("Ария", 1, 2)
-    print(result)
-    try:
-        if result:
-            for row in result:
-                print(dict(row))
-        else:
-            print(result)
-    except TypeError:
-        print(dict(result))

@@ -1,3 +1,4 @@
+from Database import get_connection
 import os
 import logging
 from fastapi import APIRouter, Request, Depends, HTTPException
@@ -18,8 +19,8 @@ stream_router = APIRouter(
 BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000")
 
 @stream_router.get("/{track_id}/url", description='Получаем ссылку на стрим через bearer токен')
-async def get_stream_url(track_id: int, current_user: dict = Depends(get_current_user)):
-    track_path = music.get_track_file_path_by_id(track_id)
+async def get_stream_url(track_id: int, current_user: dict = Depends(get_current_user), sql=Depends(get_connection)):
+    track_path = music.get_track_file_path_by_id(sql, track_id)
     if not track_path:
         logger.warning(f"Запрос стрим-ссылки на отсутствующий трек {track_id}")
         raise HTTPException(
@@ -31,14 +32,14 @@ async def get_stream_url(track_id: int, current_user: dict = Depends(get_current
     return { "url": f"{BASE_URL}/stream/play/{track_id}?token={token}" }
 
 @stream_router.get("/play/{track_id}")
-async def play_stream(track_id: int, request: Request, token: str):
+async def play_stream(track_id: int, request: Request, token: str, sql=Depends(get_connection)):
     if not verify_stream_token(token, track_id):
         raise HTTPException(
             status_code=401,
             detail="Invalid stream token"
         )
 
-    track_path = music.get_track_file_path_by_id(track_id)
+    track_path = music.get_track_file_path_by_id(sql, track_id)
     if not track_path:
         logger.warning(f"Попытка стрима отсутствующего трека: {track_id}")
         raise HTTPException(
@@ -46,5 +47,6 @@ async def play_stream(track_id: int, request: Request, token: str):
             detail="Track not found"
         )
 
+    sql.close()
     logger.debug(f"Стрим трека {track_id}")
     return stream_file(track_path, request)
