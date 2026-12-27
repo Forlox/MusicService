@@ -1,11 +1,13 @@
 import sqlite3
+import sys
 from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
 
-from app.Playlist.Playlist import Playlist
-from app.Queue.Queue import Queue
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+from Playlist.Playlist import Playlist
+from Queue.Queue import Queue
 
 
 class TransactionTests(unittest.TestCase):
@@ -17,7 +19,7 @@ class TransactionTests(unittest.TestCase):
         self.sql.executescript('''
             CREATE TABLE tracks (id INTEGER PRIMARY KEY);
             CREATE TABLE users (keycloak_id TEXT PRIMARY KEY);
-            INSERT INTO tracks VALUES (1), (2);
+            INSERT INTO tracks VALUES (1), (2), (3);
             INSERT INTO users VALUES ('owner');
         ''')
         self.queue = Queue(self.sql)
@@ -30,7 +32,7 @@ class TransactionTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_queue_replacement_rolls_back_after_an_insert(self):
-        self.queue.create('owner', [1])
+        self.queue.create('owner', [3])
         self.sql.executescript('''
             CREATE TRIGGER fail_queue BEFORE INSERT ON queue_tracks
             WHEN NEW.track_id = 2 BEGIN SELECT RAISE(ABORT, 'failure'); END;
@@ -46,7 +48,7 @@ class TransactionTests(unittest.TestCase):
                 ON queue_tracks.queue_id = playback_queue.id
                 WHERE user_id = 'owner' ORDER BY position
             ''').fetchall()
-        self.assertEqual(tracks, [(1,)])
+        self.assertEqual(tracks, [(3,)])
 
     def test_playlist_creation_rolls_back_after_an_insert(self):
         self.sql.executescript('''
