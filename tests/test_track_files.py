@@ -97,3 +97,51 @@ class UploadTests(unittest.TestCase):
         self.assertFalse(destination.exists())
         self.assertEqual(self.connection.execute('SELECT count(*) FROM tracks').fetchone()[0], 0)
         self.assertEqual(list((self.root / '.music-staging').iterdir()), [])
+
+    def test_scan_reconciles_one_missing_path(self):
+        self.manager.upload_file(io.BytesIO(b'original'), 'first.wav')
+        destination = self.music_dir / 'Artist' / 'first.wav'
+        moved = destination.with_name('moved.wav')
+        destination.rename(moved)
+        track = dict(title='Title', author='Artist', album=None, year=None,
+                     file_path=str(moved), length=3)
+
+        result = self.manager.db.add_track(track)
+
+        self.assertFalse(result)
+        self.assertEqual(self.connection.execute('SELECT id, file_path FROM tracks').fetchall(), [(1, str(moved))])
+
+    def test_recover_interrupted_deletion(self):
+        import json
+        self.manager.upload_file(io.BytesIO(b'original'), 'first.wav')
+        destination = self.music_dir / 'Artist' / 'first.wav'
+        staging = self.root / '.music-staging'
+        staged = staging / 'interrupted.tmp'
+        journal = staging / 'interrupted.json'
+        journal.write_text(json.dumps({'operation': 'delete', 'destination': str(destination)}), encoding='utf-8')
+        destination.rename(staged)
+
+        self.manager.recover_files()
+
+        self.assertEqual(destination.read_bytes(), b'original')
+        self.assertFalse(staged.exists())
+        self.assertFalse(journal.exists())
+
+    def test_recover_interrupted_upload(self):
+        import json
+        import os
+        staging = self.root / '.music-staging'
+        staging.mkdir()
+        staged = staging / 'interrupted.tmp'
+        journal = staging / 'interrupted.json'
+        destination = self.music_dir / 'first.wav'
+        destination.parent.mkdir()
+        staged.write_bytes(b'upload')
+        journal.write_text(json.dumps({'operation': 'upload', 'destination': str(destination)}), encoding='utf-8')
+        os.link(staged, destination)
+
+        self.manager.recover_files()
+
+        self.assertFalse(destination.exists())
+        self.assertFalse(staged.exists())
+        self.assertFalse(journal.exists())

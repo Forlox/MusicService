@@ -45,8 +45,12 @@ class FolderTests(unittest.TestCase):
         self.addCleanup(connection.close)
         manager = Music_DB_Manager(connection)
         manager.create_sql_tables()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        song = Path(directory.name) / 'song.wav'
+        song.touch()
         old = dict(title='Unknown', author='Unknown', album=None, year=None,
-                   file_path='song.wav', length=1)
+                   file_path=str(song), length=1)
         manager.add_track(old)
         track = dict(old, title='song')
 
@@ -55,7 +59,7 @@ class FolderTests(unittest.TestCase):
         manager.add_track(dict(track, file_path='other.wav', length=9))
 
         rows = manager.sql.execute('SELECT id, title, file_path, length FROM tracks').fetchall()
-        self.assertEqual(rows, [(1, 'song', 'song.wav', 1)])
+        self.assertEqual(rows, [(1, 'song', str(song), 1)])
 
     def test_scan_skips_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:

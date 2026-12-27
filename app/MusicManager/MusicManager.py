@@ -64,6 +64,9 @@ class MusicManager:
                     journal.unlink()
                 except (OSError, ValueError, KeyError) as e:
                     logger.warning(f"Не удалось восстановить временный файл {journal}: {e}")
+            for staged in staging.glob('*.tmp'):
+                if not staged.with_suffix('.json').exists():
+                    logger.warning(f"Временный файл без записи: {staged}")
             self.db.sql.commit()
         except BaseException:
             self.db.sql.rollback()
@@ -112,10 +115,13 @@ class MusicManager:
             self.db.sql.rollback()
             raise
         finally:
-            if published and not committed:
-                destination.unlink(missing_ok=True)
-            staged.unlink(missing_ok=True)
-            journal.unlink(missing_ok=True)
+            try:
+                if published and not committed:
+                    destination.unlink(missing_ok=True)
+                staged.unlink(missing_ok=True)
+                journal.unlink(missing_ok=True)
+            except OSError as e:
+                logger.error(f"Не удалось очистить временный файл {staged}: {e}")
 
     def add_music_file(self, file_path, printLogs=False):
         from pathlib import Path
@@ -252,7 +258,14 @@ class Music_DB_Manager:
                 self.sql.commit()
             return False
 
-        if self.track_exists(data["title"], data["author"], data["album"], data["year"]):
+        matches = self.sql.execute("""
+        SELECT id, file_path FROM tracks
+        WHERE title = ? AND author = ? AND album IS ? AND year IS ?
+        """, (data["title"], data["author"], data["album"], data["year"])).fetchall()
+        if matches:
+            if len(matches) == 1 and not Path(matches[0][1]).exists():
+                self.sql.execute("UPDATE tracks SET file_path = ? WHERE id = ?", (data["file_path"], matches[0][0]))
+                self.sql.commit()
             return False
 
         self.sql.execute("""
