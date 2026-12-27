@@ -6,3 +6,4 @@ old_DBs
 __pycache__/
 .openidea
 logs/
+.pytest_cache/
