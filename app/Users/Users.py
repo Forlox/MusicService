@@ -1,12 +1,10 @@
-from Database import Database
 import logging
 
 logger = logging.getLogger(__name__)
 
 class Users:
-    def __init__(self):
-        self.sql = Database().sql_connect()
-        self.create_sql_tables()
+    def __init__(self, sql):
+        self.sql = sql
 
     def create_sql_tables(self):
         self.sql.executescript("""
@@ -17,9 +15,13 @@ class Users:
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             last_login DATETIME,
             is_admin INTEGER NOT NULL DEFAULT 0,   -- дублируется из ролей Keycloak
-            is_active INTEGER NOT NULL DEFAULT 1   -- дублируется из enabled в Keycloak
+            is_active INTEGER NOT NULL DEFAULT 1,  -- дублируется из enabled в Keycloak
+            is_uncertain INTEGER NOT NULL DEFAULT 0
         );
         """)
+        columns = [row[1] for row in self.sql.execute("PRAGMA table_info(users)")]
+        if 'is_uncertain' not in columns:
+            self.sql.execute("ALTER TABLE users ADD COLUMN is_uncertain INTEGER NOT NULL DEFAULT 0")
         self.sql.commit()
 
     def get_user_by_keycloak_id(self, keycloak_id: str):
@@ -49,7 +51,7 @@ class Users:
         return True
 
     def update_local_user(self, keycloak_id: str, login: str = None,
-                          is_admin: bool = None, is_active: bool = None):
+                          is_admin: bool = None, is_active: bool = None, is_uncertain: bool = None):
         """Обновляет локальные данные пользователя (без last_login)."""
         updates = []
         params = []
@@ -62,11 +64,17 @@ class Users:
         if is_active is not None:
             updates.append("is_active = ?")
             params.append(int(is_active))
+        if is_uncertain is not None:
+            updates.append("is_uncertain = ?")
+            params.append(int(is_uncertain))
         if not updates:
             return
         params.append(keycloak_id)
         query = f"UPDATE users SET {', '.join(updates)} WHERE keycloak_id = ?"
-        self.sql.execute(query, params)
+        cursor = self.sql.execute(query, params)
+        if cursor.rowcount == 0:
+            self.sql.rollback()
+            raise ValueError("User not found locally")
         self.sql.commit()
 
     def delete_local_user(self, keycloak_id: str):
@@ -81,43 +89,3 @@ class Users:
         )
         self.sql.commit()
         logger.debug(f"Обновлено last_login для пользователя {keycloak_id}")
-
-
-    def add_user(self, login, is_admin=False):
-        # Устаревший метод, рекомендуется использовать create_local_user с keycloak_id
-        cursor = self.sql.cursor()
-        cursor.execute("SELECT id FROM users WHERE login=?", (login,))
-        if cursor.fetchone():
-            return False
-        cursor.execute("""
-            INSERT INTO users (login, is_admin)
-            VALUES (?, ?)
-        """, (login, int(is_admin)))
-        self.sql.commit()
-        return True
-
-    def get_user(self, login):
-        cursor = self.sql.cursor()
-        cursor.execute("SELECT * FROM users WHERE login = ?", (login,))
-        return cursor.fetchone()
-
-    def add_playlist(self, user_id, playlist_id):
-        self.sql.execute("INSERT OR IGNORE INTO user_playlists VALUES (?, ?)",
-                         (user_id, playlist_id))
-        self.sql.commit()
-
-    def remove_playlist(self, user_id, playlist_id):
-        self.sql.execute("DELETE FROM user_playlists WHERE user_id = ? AND playlist_id = ?",
-                         (user_id, playlist_id))
-        self.sql.commit()
-
-    def set_admin(self, user_id, isAdmin=True):
-        self.sql.execute("UPDATE users SET is_admin = ? WHERE id = ?",
-                         (int(isAdmin), user_id)) # int потому что в бд нет bool
-
-        self.sql.commit()
-
-    def set_active(self, user_id, isActive=True):
-        self.sql.execute("UPDATE users SET is_active = ? WHERE id = ?",
-                         (int(isActive),user_id)) # int потому что в бд нет bool
-        self.sql.commit()

@@ -1,13 +1,11 @@
-from Database import Database
 import logging
 
 logger = logging.getLogger(__name__)
 
 # Мне лень стало реализовывать функционал для устройств, так что оно лежит мертвым грузом
 class Devices:
-    def __init__(self):
-        self.sql = Database().sql_connect()
-        self.create_sql_tables()
+    def __init__(self, sql):
+        self.sql = sql
 
     def create_sql_tables(self):
         self.sql.executescript("""

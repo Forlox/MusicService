@@ -1,17 +1,16 @@
-from Database import Database
 from MusicManager.MusicManager import MusicManager
 import logging
 
 logger = logging.getLogger(__name__)
 
-_manager = MusicManager()
-_db = Database()
 
-def _get_cursor():
-    return _db.sql_connect().cursor()
+def _get_cursor(sql):
+    return sql.cursor()
 
-def get_track_by_id(id, normalise=True):
-    cursor = _get_cursor()
+def get_track_by_id(sql, id, normalise=True):
+    if id < -(2 ** 63) or id >= 2 ** 63:
+        return None
+    cursor = _get_cursor(sql)
     if normalise:
         cursor.execute("""
         SELECT id, title, author, album, year FROM tracks WHERE id = ?
@@ -21,8 +20,8 @@ def get_track_by_id(id, normalise=True):
     row = cursor.fetchone()
     return dict(row) if row else None
 
-def get_tracks_by_album(album_name, author=None):
-    cursor = _get_cursor()
+def get_tracks_by_album(sql, album_name, author=None):
+    cursor = _get_cursor(sql)
     if author is None:
         cursor.execute("""
         SELECT id, title, author, album, year FROM tracks WHERE album = ? ORDER BY title
@@ -33,111 +32,69 @@ def get_tracks_by_album(album_name, author=None):
         """, (album_name, author, ))
     return [dict(row) for row in cursor.fetchall()]
 
-def get_tracks_by_author(author):
-    cursor = _get_cursor()
+def get_tracks_by_author(sql, author):
+    cursor = _get_cursor(sql)
     cursor.execute("""
     SELECT id, title, author, album, year FROM tracks WHERE author = ? ORDER BY title
     """, (author,))
     return [dict(row) for row in cursor.fetchall()]
 
-def search_tracks(query, page=1, page_size=50):
+def search_tracks(sql, query, page=1, page_size=50):
     """Ищет каждое слово в полях: title, author, album, year"""
-    cursor = _get_cursor()
-
-    if not query or query.strip() == '':
+    if not query or not query.strip():
         return []
 
     clean_query = ''.join(char if char.isalnum() or char.isspace() else ' ' for char in query)
-    words = clean_query.strip().split()
-
+    words = [word.casefold() for word in clean_query.split()]
     if not words:
         return []
 
-    conditions = []
-    params = []
+    def matches(title, author, album, year):
+        fields = [str(value).casefold() if value is not None else '' for value in (title, author, album, year)]
+        return all(any(word in field for field in fields) for word in words)
 
-    for word in words:
-        if not word or len(word.strip()) == 0:
-            continue
+    sql.create_function('search_matches', 4, matches)
+    conditions = "search_matches(title, author, album, year)"
+    cursor = _get_cursor(sql)
 
-        safe_word = word.replace('%', '\\%').replace('_', '\\_')
+    page = max(page, 1)
+    if page > 1:
+        cursor.execute(f"SELECT COUNT(*) FROM tracks WHERE {conditions}")
+        total = cursor.fetchone()[0]
+        max_page = max(1, (total + page_size - 1) // page_size)
+        page = min(page, max_page)
 
-        condition = """
-        (title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR album LIKE ? ESCAPE '\\' OR year LIKE ? ESCAPE '\\')
-        """
-        conditions.append(condition)
+    cursor.execute(f"""
+        SELECT id, title, author, album, year FROM tracks
+        WHERE {conditions} ORDER BY title LIMIT ? OFFSET ?
+    """, [page_size, (page - 1) * page_size])
+    return [dict(row) for row in cursor.fetchall()]
 
-        like_param = f'%{safe_word}%'
-        params.extend([like_param, like_param, like_param, like_param])
-
-    if not conditions:
-        return []
-
-    substrings = ' AND '.join(conditions)
-
-    count_sql = f"""
-    SELECT COUNT(*)
-    FROM tracks
-    WHERE {substrings}
-    """
-
-    cursor.execute(count_sql, params)
-    total = cursor.fetchone()[0]
-
-    max_page = max(1, (total + page_size - 1) // page_size)
-
-    if page < 1:
-        page = 1
-    elif page > max_page:
-        page = max_page
-
-    offset = (page - 1) * page_size
-
-    query_sql = f"""
-    SELECT id, title, author, album, year FROM tracks
-    WHERE {substrings} ORDER BY title
-    LIMIT ? OFFSET ?
-    """
-
-    cursor.execute(query_sql, params + [page_size, offset])
-    rows = [dict(row) for row in cursor.fetchall()]
-    logger.debug(f"Поиск '{query}' (стр. {page}): найдено {len(rows)} треков из {total}")
-    return rows
-
-def organize_files(printLogs=False):
+def organize_files(sql, printLogs=False):
     """Организация файлов треков, синхронизация с БД"""
+    _manager = MusicManager(sql)
     _manager.organize_files(printLogs)
 
-def add_music_file(file, printLogs=False):
+def add_music_file(sql, file, printLogs=False):
     """Один конкретный файл организует по папкам и добавляет в БД"""
+    _manager = MusicManager(sql)
     result = _manager.add_music_file(file, printLogs)
     logger.info(f"Добавление файла {file}: {'успешно' if result else 'не добавлен'}")
     return result
 
-def delete_track_by_id(track_id, print_logs=True):
+def delete_track_by_id(sql, track_id, print_logs=True):
+    _manager = MusicManager(sql)
     result = _manager.delete_track(track_id, print_logs)
     return result
 
-def get_track_list():
-    cursor = _get_cursor()
+def get_track_list(sql):
+    cursor = _get_cursor(sql)
     cursor.execute("SELECT id, title, author, album, year FROM tracks")
     return [dict(row) for row in cursor.fetchall()]
 
-def get_track_file_path_by_id(id):
-    track = get_track_by_id(id, normalise=False)
+def get_track_file_path_by_id(sql, id):
+    track = get_track_by_id(sql, id, normalise=False)
     if not track:
         logger.warning(f"Запрошен отсутствующий трек: id={id}")
         return None
     return track['file_path']
-
-if __name__ == "__main__":
-    result = search_tracks("Ария", 1, 2)
-    print(result)
-    try:
-        if result:
-            for row in result:
-                print(dict(row))
-        else:
-            print(result)
-    except TypeError:
-        print(dict(result))

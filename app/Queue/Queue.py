@@ -1,12 +1,11 @@
-from Database import Database
+from Database import transaction, existing_tracks, repair_positions
 import logging
 
 logger = logging.getLogger(__name__)
 
 class Queue:
-    def __init__(self):
-        self.sql = Database().sql_connect()
-        self.create_sql_tables()
+    def __init__(self, sql):
+        self.sql = sql
 
     def create_sql_tables(self):
         self.sql.executescript("""
@@ -53,7 +52,6 @@ class Queue:
             return None
 
         cursor.execute("INSERT INTO playback_queue(user_id) VALUES (?)", (user_id,))
-        self.sql.commit()
         logger.debug(f"Создана очередь для пользователя {user_id}")
         return cursor.lastrowid
 
@@ -70,6 +68,7 @@ class Queue:
         """, (queue_id,))
 
 
+    @transaction
     def create(self, user_id, track_ids):
         queue_id = self._get_queue_id(user_id)
         cursor = self.sql.cursor()
@@ -79,24 +78,26 @@ class Queue:
 
         added = []
         not_added = []
-        for position, track_id in enumerate(track_ids):
-            if not self._track_exists(track_id):
+        valid = existing_tracks(self.sql, track_ids)
+        for track_id in track_ids:
+            if track_id not in valid:
                 not_added.append(track_id)
                 continue
 
             cursor.execute(
                 "INSERT INTO queue_tracks (queue_id, track_id, position) VALUES (?, ?, ?)",
-                (queue_id, track_id, position)
+                (queue_id, track_id, len(added))
             )
             added.append(track_id)
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Очередь пользователя {user_id} пересоздана: добавлено {len(added)}, не добавлено {len(not_added)}")
         return added, not_added
 
+    @transaction
     def add_tracks(self, user_id, track_ids):
         queue_id = self._get_queue_id(user_id)
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
 
         cursor.execute(
@@ -107,8 +108,9 @@ class Queue:
 
         added = []
         not_added = []
+        valid = existing_tracks(self.sql, track_ids)
         for track_id in track_ids:
-            if not self._track_exists(track_id):
+            if track_id not in valid:
                 not_added.append(track_id)
                 continue
 
@@ -120,7 +122,6 @@ class Queue:
             added.append(track_id)
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"В очередь пользователя {user_id} добавлено треков: {len(added)}, не добавлено: {len(not_added)}")
         return added, not_added
 
@@ -128,9 +129,11 @@ class Queue:
         added, not_added = self.add_tracks(user_id, [track_id])
         return len(added) == 1
 
+    @transaction
     def add_after_position(self, user_id, track_id, current_position):
         """Вставляет трек на current_position+1."""
         queue_id = self._get_queue_id(user_id)
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
 
         if not self._track_exists(track_id):
@@ -138,31 +141,27 @@ class Queue:
             return False
 
         cursor.execute(
-            "SELECT track_id FROM queue_tracks WHERE queue_id = ? ORDER BY position",
+            "SELECT track_id FROM queue_tracks WHERE queue_id = ? ORDER BY position, id",
             (queue_id,)
         )
         current = [row[0] for row in cursor.fetchall()]
 
-        # Трек вставляется после current_position. Отрицательные/большие значения — вставка, где допустимо
-        if current_position < 0:
-            current_position = 0
-        elif current_position > len(current):
-            current_position = len(current)
+        position = min(max(current_position + 1, 1), len(current)) if current else 0
 
-        reordered = current[:current_position + 1] + [track_id] + current[current_position + 1:]
+        reordered = current[:position] + [track_id] + current[position:]
 
         cursor.execute("DELETE FROM queue_tracks WHERE queue_id = ?", (queue_id,))
-        for position, tid in enumerate(reordered):
+        for index, tid in enumerate(reordered):
             cursor.execute(
                 "INSERT INTO queue_tracks (queue_id, track_id, position) VALUES (?, ?, ?)",
-                (queue_id, tid, position)
+                (queue_id, tid, index)
             )
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Трек {track_id} вставлен в очередь {user_id} после позиции {current_position}")
-        return True
+        return position
 
+    @transaction
     def remove_track(self, user_id, position):
         """Удаляет трек и сдвигает позиции других."""
         queue_id = self._get_queue_id(user_id, create=False)
@@ -170,6 +169,7 @@ class Queue:
             logger.debug(f"Очередь пользователя {user_id} не найдена")
             return False
 
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
         cursor.execute(
             "SELECT 1 FROM queue_tracks WHERE queue_id = ? AND position = ?",
@@ -189,10 +189,10 @@ class Queue:
         )
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Трек на позиции {position} удален из очереди пользователя {user_id}")
         return True
 
+    @transaction
     def clear(self, user_id):
         queue_id = self._get_queue_id(user_id, create=False)
         if queue_id is None:
@@ -204,7 +204,6 @@ class Queue:
         self.sql.execute("UPDATE playback_queue SET current_track_id = NULL WHERE id = ?", (queue_id,))
 
         self._update_time(queue_id)
-        self.sql.commit()
         logger.info(f"Очередь пользователя {user_id} очищена")
         return True
 
@@ -219,6 +218,6 @@ class Queue:
             FROM queue_tracks qt
             JOIN tracks t ON qt.track_id = t.id
             WHERE qt.queue_id = ?
-            ORDER BY qt.position ASC
+            ORDER BY qt.position ASC, qt.id ASC
         """, (queue_id,))
         return [dict(row) for row in cursor.fetchall()]
