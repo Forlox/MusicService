@@ -27,9 +27,12 @@ class MusicManager:
                 if track:
                     key = (track['title'], track['author'], track['album'], track['year'])
                     counts[key] = counts.get(key, 0) + 1
-                    candidates.append((file, key))
+                    candidates.append((file, Path(track['file_path']), key))
 
-            for file, key in candidates:
+            for file, destination, key in candidates:
+                if self.has_pending_file(file) or self.has_pending_file(destination):
+                    logger.warning(f"Файл ожидает восстановления: {file}")
+                    continue
                 track = self.file_manager.process(file)
                 if track:
                     added = self.db._add_track(track, reconcile=counts[key] == 1)
@@ -93,10 +96,13 @@ class MusicManager:
                             continue
                         if staged.exists() and row:
                             if destination.exists():
-                                logger.warning(f"Неоднозначный временный файл: {journal}")
-                                continue
-                            destination.parent.mkdir(parents=True, exist_ok=True)
-                            os.replace(staged, destination)
+                                if not os.path.samefile(staged, destination):
+                                    logger.warning(f"Неоднозначный временный файл: {journal}")
+                                    continue
+                            else:
+                                destination.parent.mkdir(parents=True, exist_ok=True)
+                                os.link(staged, destination)
+                            staged.unlink()
                         elif staged.exists():
                             staged.unlink()
                     else:
@@ -158,8 +164,11 @@ class MusicManager:
         except BaseException:
             try:
                 if published and not committed:
-                    destination.unlink(missing_ok=True)
-                    published = False
+                    if destination.exists() and not os.path.samefile(staged, destination):
+                        logger.warning(f"Неоднозначный временный файл: {journal}")
+                    else:
+                        destination.unlink(missing_ok=True)
+                        published = False
             finally:
                 self.db.sql.rollback()
             raise
@@ -178,6 +187,10 @@ class MusicManager:
 
         self.db.sql.execute("BEGIN IMMEDIATE")
         try:
+            candidate = self.file_manager.process(file_path, organize=False)
+            if not candidate or self.has_pending_file(file_path) or self.has_pending_file(Path(candidate['file_path'])):
+                self.db.sql.rollback()
+                return False
             track = self.file_manager.process(file_path)
             result = self.db._add_track(track) if track else False
             self.db.sql.commit()
@@ -234,7 +247,8 @@ class MusicManager:
         except Exception as e:
             try:
                 if moved and not committed:
-                    os.replace(staged, destination)
+                    os.link(staged, destination)
+                    staged.unlink()
                     moved = False
             except OSError as restore_error:
                 logger.error(f"Не удалось восстановить файл {destination}: {restore_error}")

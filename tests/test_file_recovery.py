@@ -53,7 +53,7 @@ def test_deletion_restores_file_before_unlock(manager, tmp_path, monkeypatch):
         BEGIN SELECT RAISE(ABORT, 'failure'); END;
     """)
     other = sqlite3.connect(tmp_path / 'test.db', timeout=0)
-    replace = music.os.replace
+    replace = music.os.link
     checked = []
 
     def check_lock(source, target):
@@ -63,7 +63,7 @@ def test_deletion_restores_file_before_unlock(manager, tmp_path, monkeypatch):
             checked.append(True)
         replace(source, target)
 
-    monkeypatch.setattr(music.os, 'replace', check_lock)
+    monkeypatch.setattr(music.os, 'link', check_lock)
     try:
         result = manager.delete_track(1)
     finally:
@@ -83,14 +83,14 @@ def test_failed_restore_blocks_another_delete(manager, tmp_path, monkeypatch):
         CREATE TRIGGER reject_delete BEFORE DELETE ON tracks
         BEGIN SELECT RAISE(ABORT, 'failure'); END;
     """)
-    replace = music.os.replace
+    replace = music.os.link
 
     def fail_restore(source, target):
         if Path(target) == destination:
             raise OSError('restore failed')
         replace(source, target)
 
-    monkeypatch.setattr(music.os, 'replace', fail_restore)
+    monkeypatch.setattr(music.os, 'link', fail_restore)
     assert manager.delete_track(1) is False
     manager.db.sql.execute('DROP TRIGGER reject_delete')
     manager.db.sql.commit()
