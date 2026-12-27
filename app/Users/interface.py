@@ -1,3 +1,4 @@
+from Database import raise_if_busy
 from typing import Optional
 from fastapi import HTTPException
 from Users.UserManager import UserManager
@@ -14,6 +15,7 @@ def get_current_user_info(sql, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         logger.error("Ошибка получения данных пользователя")
         raise HTTPException(status_code=500, detail="Error getting user info")
 
@@ -58,6 +60,7 @@ def update_user(sql, user_id: str, current_user: dict,
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Update failed")
 
 def set_active(sql, keycloak_id: str, current_user: dict, active: bool):
@@ -74,6 +77,7 @@ def delete_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         logger.error("Ошибка удаления пользователя")
         raise HTTPException(status_code=500, detail="Deletion failed")
 
@@ -93,6 +97,7 @@ def get_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Error getting user")
 
 
@@ -128,6 +133,7 @@ def assign_admin_role(sql, user_id: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         logger.error("Не удалось назначить роль admin пользователю")
         raise HTTPException(status_code=500, detail="Failed to assign admin role")
 
@@ -142,6 +148,7 @@ def remove_admin_role(sql, user_id: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         logger.error("Не удалось снять роль admin у пользователя")
         raise HTTPException(status_code=500, detail="Failed to remove admin role")
 
@@ -152,6 +159,7 @@ def list_all_users(sql, admin_user: dict) -> list:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Failed to get users list")
 
 def sync_all_users(sql, admin_user: dict) -> dict:
@@ -162,6 +170,7 @@ def sync_all_users(sql, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Sync failed")
 
 def list_realm_roles(sql, admin_user: dict) -> list:
@@ -171,6 +180,7 @@ def list_realm_roles(sql, admin_user: dict) -> list:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Failed to get roles")
 
 def assign_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
@@ -181,6 +191,7 @@ def assign_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Failed to assign role")
 
 def remove_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
@@ -191,4 +202,5 @@ def remove_realm_role(sql, user_id: str, role: str, admin_user: dict) -> dict:
     except HTTPException:
         raise
     except Exception as e:
+        raise_if_busy(e)
         raise HTTPException(status_code=500, detail="Failed to remove role")

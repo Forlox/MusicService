@@ -1,3 +1,4 @@
+from Database import raise_if_busy
 import logging
 import time
 from typing import Optional, List, Dict, Any
@@ -164,6 +165,7 @@ class UserManager:
             logger.error("Результат создания в Keycloak неизвестен; требуется сверка")
             raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
         except Exception as e:
+            raise_if_busy(e)
             logger.error("Результат создания в Keycloak неизвестен; требуется сверка")
             raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
 
@@ -185,6 +187,7 @@ class UserManager:
                 raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
             if isinstance(e, KeycloakError):
                 raise provider_error(e) from e
+            raise_if_busy(e)
             logger.error("Не удалось создать локального пользователя")
             raise HTTPException(status_code=500, detail="Local database error") from e
 
@@ -222,6 +225,7 @@ class UserManager:
                 self.local.update_local_user(keycloak_id, is_active=False)
             except Exception as e:
                 self.local.sql.rollback()
+                raise_if_busy(e)
                 raise HTTPException(status_code=500, detail="Local database error") from e
 
         # Обновляем в Keycloak
@@ -255,6 +259,7 @@ class UserManager:
                 self.local.update_local_user(keycloak_id, **local_updates)
                 logger.info(f"Updated local user {keycloak_id}")
             except Exception as e:
+                raise_if_busy(e)
                 # Не откатываем Keycloak, но логируем
                 logger.error(f"Local update failed for {keycloak_id}: {e}")
                 raise HTTPException(status_code=500, detail="Local database error")
@@ -275,6 +280,7 @@ class UserManager:
             self.local.update_local_user(keycloak_id, is_active=False)
         except Exception as e:
             self.local.sql.rollback()
+            raise_if_busy(e)
             raise HTTPException(status_code=500, detail="Local database error") from e
 
         try:
@@ -287,6 +293,7 @@ class UserManager:
             self.local.delete_local_user(keycloak_id)
         except Exception as e:
             self.local.sql.rollback()
+            raise_if_busy(e)
             logger.error("Не удалось удалить локального пользователя; требуется сверка")
             raise HTTPException(status_code=500, detail="User state requires reconciliation") from e
         logger.info(f"Deleted user {keycloak_id}")
@@ -318,6 +325,7 @@ class UserManager:
             self.local.update_local_user(keycloak_id, is_admin=True)
             logger.info(f"Updated local admin flag for {keycloak_id}")
         except Exception as e:
+            raise_if_busy(e)
             logger.error(f"Local update admin flag failed: {e}")
             # Не откатываем Keycloak, но логируем
 
@@ -340,6 +348,7 @@ class UserManager:
             self.local.update_local_user(keycloak_id, is_admin=False)
             logger.info(f"Updated local admin flag for {keycloak_id}")
         except Exception as e:
+            raise_if_busy(e)
             logger.error(f"Local update admin flag failed: {e}")
 
     def get_user(self, keycloak_id: str) -> Dict:
@@ -422,6 +431,7 @@ class UserManager:
         try:
             self.local.update_last_login(keycloak_id)
         except Exception as e:
+            raise_if_busy(e)
             logger.error(f"Failed to update last_login for {keycloak_id}: {e}")
 
     # - Управление ролями -
@@ -480,6 +490,7 @@ class UserManager:
             try:
                 self.local.update_local_user(keycloak_id, is_admin=True)
             except Exception as e:
+                raise_if_busy(e)
                 logger.error(f"Local update admin flag failed: {e}")
 
         return "added"
@@ -509,6 +520,7 @@ class UserManager:
             try:
                 self.local.update_local_user(keycloak_id, is_admin=False)
             except Exception as e:
+                raise_if_busy(e)
                 logger.error(f"Local update admin flag failed: {e}")
 
         return "removed"

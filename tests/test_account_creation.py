@@ -113,3 +113,15 @@ def test_lost_create_response_requires_reconciliation(manager):
     assert error.value.status_code == 502
     assert 'reconciliation' in error.value.detail
     manager.keycloak.delete_user.assert_not_called()
+
+
+def test_busy_local_creation_compensates_before_retryable_error(manager):
+    error = sqlite3.OperationalError('database is locked')
+    error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+    manager.local.create_local_user = Mock(side_effect=error)
+
+    with pytest.raises(HTTPException) as result:
+        manager.create_user('name', 'secret12')
+
+    assert result.value.status_code == 503
+    manager.keycloak.delete_user.assert_called_once_with('id')
