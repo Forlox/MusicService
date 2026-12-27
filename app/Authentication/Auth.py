@@ -4,6 +4,8 @@ from Database import get_connection
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials
 from keycloak import KeycloakAdmin, KeycloakOpenID
 from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
+from jwcrypto import jwk
+from jwcrypto.common import JWException
 
 import logging
 logger = logging.getLogger(__name__)
@@ -54,23 +56,37 @@ def check_active_user(sql, user_id):
         raise HTTPException(status_code=401, detail="Invalid user")
     user = Users(sql).get_user_by_keycloak_id(user_id)
     if not user or not user['is_active']:
+        from Authentication.StreamingToken import revoke_user_tokens
+        revoke_user_tokens(user_id)
         raise HTTPException(status_code=403, detail="Account is not activated")
     try:
         remote = keycloak_admin.get_user(user_id)
     except KeycloakError as e:
         if e.response_code == 404:
+            from Authentication.StreamingToken import revoke_user_tokens
+            revoke_user_tokens(user_id)
             raise HTTPException(status_code=403, detail="Account is not activated") from e
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
     except Exception as e:
         raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
     if not isinstance(remote, dict) or remote.get('enabled') is not True:
+        from Authentication.StreamingToken import revoke_user_tokens
+        revoke_user_tokens(user_id)
         raise HTTPException(status_code=403, detail="Account is not activated")
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)) -> dict:
     try:
-        decoded = dict(keycloak_openid.decode_token(credentials.credentials))
-    except KeycloakAuthenticationError:
+        keys = jwk.JWKSet()
+        for cert in keycloak_openid.certs()['keys']:
+            keys.add(jwk.JWK(**cert))
+    except Exception:
+        logger.error("Не удалось получить ключи аутентификации")
+        raise HTTPException(status_code=503, detail="Authentication service unavailable")
+
+    try:
+        decoded = dict(keycloak_openid.decode_token(credentials.credentials, key=keys))
+    except (KeycloakAuthenticationError, JWException, ValueError, TypeError):
         logger.warning("Отклонён запрос с невалидным или просроченным токеном")
         raise HTTPException(status_code=401, detail="Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
     except Exception:
@@ -78,6 +94,18 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(b
         raise HTTPException(status_code=503, detail="Authentication service unavailable")
 
     check_active_user(sql, decoded.get('sub'))
+    token_roles = get_user_roles(decoded)
+    if token_roles:
+        from Users.UserManager import UserManager
+        try:
+            actual_roles = UserManager(sql)._user_roles(decoded['sub'])
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
+        decoded['realm_access'] = {'roles': [role for role in token_roles if role in actual_roles]}
+        decoded['resource_access'] = {}
+
     return decoded
 
 

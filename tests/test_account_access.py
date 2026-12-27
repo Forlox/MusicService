@@ -22,7 +22,8 @@ def client():
     Users(sql).create_sql_tables()
     Users(sql).create_local_user('user', 'name', is_active=True)
     app.dependency_overrides[get_connection] = lambda: sql
-    yield TestClient(app), sql
+    with patch.object(Auth.keycloak_openid, 'certs', return_value={'keys': []}):
+        yield TestClient(app), sql
     app.dependency_overrides.clear()
     sql.close()
 
@@ -88,8 +89,10 @@ def test_stream_link_checks_issuing_user_on_each_request(client):
              patch('api.routers.stream_router.stream_file', return_value=PlainTextResponse('audio')):
             first = test_client.get(f'/stream/play/1?token={token}')
             second = test_client.get(f'/stream/play/1?token={token}')
+            third = test_client.get(f'/stream/play/1?token={token}')
         assert first.status_code == 200
         assert second.status_code == 403
+        assert third.status_code == 401
     finally:
         tokens.clear()
 
@@ -181,3 +184,32 @@ def test_startup_rejects_sync_that_finishes_after_deadline():
          patch.object(Keycloak.time, 'monotonic', side_effect=lambda: now[0]):
         with pytest.raises(RuntimeError):
             Keycloak.configure_keycloak(users)
+
+
+def test_old_admin_token_loses_revoked_role(client):
+    test_client, _ = client
+    token = {'sub': 'user', 'realm_access': {'roles': ['admin']}}
+    with patch.object(Auth.keycloak_openid, 'decode_token', return_value=token), \
+         patch.object(Auth.keycloak_admin, 'get_user', create=True, return_value={'enabled': True}), \
+         patch('Users.UserManager.UserManager._user_roles', return_value=set()):
+        response = test_client.get('/users/', headers={'Authorization': 'Bearer value'})
+    assert response.status_code == 403
+
+
+def test_live_role_does_not_elevate_old_token(client):
+    test_client, _ = client
+    token = {'sub': 'user', 'realm_access': {'roles': ['manage']}}
+    with patch.object(Auth.keycloak_openid, 'decode_token', return_value=token), \
+         patch.object(Auth.keycloak_admin, 'get_user', create=True, return_value={'enabled': True}), \
+         patch('Users.UserManager.UserManager._user_roles', return_value={'manage', 'admin'}):
+        response = test_client.get('/users/', headers={'Authorization': 'Bearer value'})
+    assert response.status_code == 403
+
+
+def test_malformed_bearer_is_unauthorized_and_key_failure_unavailable(client):
+    test_client, _ = client
+    malformed = test_client.get('/queue/', headers={'Authorization': 'Bearer malformed'})
+    with patch.object(Auth.keycloak_openid, 'certs', side_effect=KeycloakError('private', response_code=503)):
+        unavailable = test_client.get('/queue/', headers={'Authorization': 'Bearer malformed'})
+    assert malformed.status_code == 401
+    assert unavailable.status_code == 503
