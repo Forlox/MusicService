@@ -1,5 +1,6 @@
 from Database import get_connection
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
 import logging
 
 from Authentication.Auth import get_current_user, get_admin_user
@@ -27,24 +28,27 @@ async def list_roles(admin: dict = Depends(get_admin_user), sql=Depends(get_conn
 async def sync_users(admin: dict = Depends(get_admin_user), sql=Depends(get_connection)):
     return users.sync_all_users(sql, admin)
 
+class NewUser(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
+    password: str
+    email: str = ""
+    first_name: str = ""
+    last_name: str = ""
+
 @user_router.post("/")
 async def create_user(
-    username: str,
-    password: str,
-    email: str = "",
-    first_name: str = "",
-    last_name: str = "",
+    user: NewUser,
+    request: Request,
     admin: dict = Depends(get_admin_user),
     sql=Depends(get_connection),
 ):
+    if "password" in request.query_params:
+        raise HTTPException(status_code=400, detail="Password must be sent in the JSON body")
+
     return users.create_new_user(
-        sql,
-        username,
-        password,
-        email,
-        first_name,
-        last_name,
-        admin,
+        sql, user.username, user.password, user.email, user.first_name, user.last_name, admin
     )
 
 @user_router.get("/")
