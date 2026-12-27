@@ -104,7 +104,7 @@ def test_account_change_revokes_existing_streams(client):
     token = create_stream_token('user', 1)
     manager = UserManager(sql)
     manager.keycloak = __import__('unittest.mock', fromlist=['Mock']).Mock()
-    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.get_user.side_effect = [{'enabled': True}, {'enabled': False}]
     manager.keycloak.get_composite_realm_roles_of_user.return_value = []
     manager.keycloak.get_composite_client_roles_of_user.return_value = []
 
@@ -270,3 +270,55 @@ def test_local_update_reports_missing_user(client):
     _, sql = client
     with pytest.raises(ValueError):
         Users(sql).update_local_user('missing', is_active=True)
+
+
+def test_failed_activation_readback_preserves_local_block(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.side_effect = [{'enabled': False}, KeycloakError('private', response_code=503)]
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
+
+    with pytest.raises(Exception) as error:
+        manager.update_user('user', enabled=True)
+
+    assert error.value.status_code == 503
+    row = Users(sql).get_user_by_keycloak_id('user')
+    assert not row['is_active'] and row['is_uncertain']
+
+
+def test_mismatched_activation_readback_preserves_local_block(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': False}
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
+
+    with pytest.raises(Exception) as error:
+        manager.update_user('user', enabled=True)
+
+    assert error.value.status_code == 502
+    row = Users(sql).get_user_by_keycloak_id('user')
+    assert not row['is_active'] and row['is_uncertain']
+
+
+def test_profile_update_returns_provider_data(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.side_effect = [{'username': 'name'}, {'username': 'updated'}]
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
+
+    assert manager.update_user('user', username='updated') == {'username': 'updated'}

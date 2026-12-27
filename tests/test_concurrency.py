@@ -189,7 +189,7 @@ def test_revoke_happens_after_local_deactivation(tmp_path):
     Users(writer).create_local_user('user', 'name', is_active=True)
     manager = managers.UserManager(writer)
     manager.keycloak = Mock()
-    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.get_user.side_effect = [{'enabled': True}, {'enabled': False}]
     manager.keycloak.get_client_id.return_value = 'client'
     manager.keycloak.get_composite_realm_roles_of_user.return_value = []
     manager.keycloak.get_composite_client_roles_of_user.return_value = []

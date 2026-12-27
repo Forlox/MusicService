@@ -270,6 +270,10 @@ class UserManager:
             if local_user:
                 local_updates["is_admin"] = local_user.get("is_admin", False)
 
+        updated = self._get_keycloak_user(keycloak_id)
+        if "enabled" in payload and (not isinstance(updated, dict) or updated.get("enabled") is not payload["enabled"]):
+            raise HTTPException(status_code=502, detail="User state requires reconciliation")
+
         if local_updates:
             try:
                 self.local.update_local_user(keycloak_id, **local_updates)
@@ -280,9 +284,7 @@ class UserManager:
                 logger.error(f"Local update failed for {keycloak_id}: {e}")
                 raise HTTPException(status_code=500, detail="Local database error")
 
-        updated = self._get_keycloak_user(keycloak_id)
-        if "enabled" in payload:
-            return updated or {}
+        return updated or {}
 
     @account_change
     def delete_user(self, keycloak_id: str) -> None:
