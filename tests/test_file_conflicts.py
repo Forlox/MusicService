@@ -127,3 +127,25 @@ def test_recovery_does_not_replace_file_created_during_restore(manager, tmp_path
     assert destination.read_bytes() == b'foreign'
     assert staged.read_bytes() == b'original'
     assert journal.exists()
+
+
+def test_library_delete_repairs_queue_and_playlist_positions(manager, tmp_path):
+    root = tmp_path / 'Music'
+    root.mkdir()
+    for number in (1, 2, 3):
+        path = root / f'{number}.wav'
+        path.write_bytes(bytes([number]))
+        manager.db.sql.execute('INSERT INTO tracks (id, title, author, file_path) VALUES (?, ?, ?, ?)',
+                               (number, str(number), 'artist', str(path)))
+    manager.db.sql.commit()
+    queue = Queue(manager.db.sql)
+    playlist = Playlist(manager.db.sql)
+    queue.create('user', [1, 2, 3])
+    playlist_id, _ = playlist.create('name', track_ids=[1, 2, 3])
+
+    assert manager.delete_track(2)
+
+    queue_rows = manager.db.sql.execute('SELECT track_id, position FROM queue_tracks ORDER BY position').fetchall()
+    playlist_rows = manager.db.sql.execute('SELECT track_id, position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position', (playlist_id,)).fetchall()
+    assert queue_rows == [(1, 0), (3, 1)]
+    assert playlist_rows == [(1, 0), (3, 1)]
