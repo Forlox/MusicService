@@ -51,3 +51,10 @@ def test_remove_uses_repaired_display_position(queue):
 
     assert queue.remove_track('user', 1)
     assert [(row['id'], row['position']) for row in queue.get_queue('user')] == [(1, 0), (3, 1)]
+
+
+def test_large_batch_checks_all_ids(queue):
+    added, missing = queue.create('user', list(range(1, 1002)))
+
+    assert added == [1, 2, 3]
+    assert missing == list(range(4, 1002))
