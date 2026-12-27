@@ -108,7 +108,7 @@ class Playlist:
         if not cursor.fetchone():
             return f"Плейлист с id {playlist_id} не найден"
 
-        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id')
+        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id', playlist_id)
         cursor.execute(
             "SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlist_id = ?",
             (playlist_id,)
@@ -137,7 +137,7 @@ class Playlist:
 
     @transaction
     def remove_track(self, playlist_id, track_id):
-        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id')
+        repair_positions(self.sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id', playlist_id)
         cursor = self.sql.cursor()
 
         # Проверка существования

@@ -97,7 +97,7 @@ class Queue:
     @transaction
     def add_tracks(self, user_id, track_ids):
         queue_id = self._get_queue_id(user_id)
-        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id')
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
 
         cursor.execute(
@@ -133,7 +133,7 @@ class Queue:
     def add_after_position(self, user_id, track_id, current_position):
         """Вставляет трек на current_position+1."""
         queue_id = self._get_queue_id(user_id)
-        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id')
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
 
         if not self._track_exists(track_id):
@@ -169,7 +169,7 @@ class Queue:
             logger.debug(f"Очередь пользователя {user_id} не найдена")
             return False
 
-        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id')
+        repair_positions(self.sql, 'queue_tracks', 'queue_id', 'id', queue_id)
         cursor = self.sql.cursor()
         cursor.execute(
             "SELECT 1 FROM queue_tracks WHERE queue_id = ? AND position = ?",

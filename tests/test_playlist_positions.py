@@ -84,3 +84,15 @@ def test_remove_repairs_old_gaps(playlist):
 
     assert playlist.remove_track(playlist_id, 2)
     assert [(row['id'], row['position']) for row in interface.track_list(playlist.sql, playlist_id)] == [(1, 0), (3, 1)]
+
+
+def test_repair_does_not_change_another_playlist(playlist):
+    first, _ = playlist.create('first', 'first', [1, 2])
+    second, _ = playlist.create('second', 'second', [1, 2])
+    playlist.sql.execute('UPDATE playlist_tracks SET position = position + 5')
+    playlist.sql.commit()
+
+    playlist.add_tracks(first, [3])
+
+    rows = playlist.sql.execute('SELECT position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position', (second,)).fetchall()
+    assert [row[0] for row in rows] == [5, 6]

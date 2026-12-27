@@ -43,17 +43,19 @@ def existing_tracks(sql, track_ids):
         found.update(row[0] for row in rows)
     return found
 
-def repair_positions(sql, table, group, tie):
+def repair_positions(sql, table, group, tie, group_id=None):
+    where = f"WHERE {group} = :group_id" if group_id is not None else ""
     sql.execute(f"""
         WITH positions AS (
             SELECT rowid AS item, ROW_NUMBER() OVER (
                 PARTITION BY {group} ORDER BY position, {tie}
-            ) - 1 AS new_position FROM {table}
+            ) - 1 AS new_position FROM {table} {where}
         )
         UPDATE {table} SET position = (
             SELECT new_position FROM positions WHERE item = {table}.rowid
-        ) WHERE position != (SELECT new_position FROM positions WHERE item = {table}.rowid)
-    """)
+        ) WHERE rowid IN (SELECT item FROM positions)
+        AND position != (SELECT new_position FROM positions WHERE item = {table}.rowid)
+    """, {'group_id': group_id})
 
 def sql_console():
     sql = open_connection()

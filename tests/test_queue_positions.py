@@ -58,3 +58,18 @@ def test_large_batch_checks_all_ids(queue):
 
     assert added == [1, 2, 3]
     assert missing == list(range(4, 1002))
+
+
+def test_repair_does_not_change_another_queue(queue):
+    queue.create('first', [1, 2])
+    queue.create('second', [2, 3])
+    queue.sql.execute('UPDATE queue_tracks SET position = position + 5')
+    queue.sql.commit()
+
+    queue.add_tracks('first', [3])
+
+    rows = queue.sql.execute('''
+        SELECT position FROM queue_tracks JOIN playback_queue ON playback_queue.id = queue_tracks.queue_id
+        WHERE user_id = 'second' ORDER BY position
+    ''').fetchall()
+    assert [row[0] for row in rows] == [5, 6]
