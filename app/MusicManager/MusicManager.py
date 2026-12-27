@@ -43,6 +43,17 @@ class MusicManager:
     def staging_dir(self):
         return MUSIC_DIR.parent / '.music-staging'
 
+    def has_pending_file(self, destination):
+        staging = self.staging_dir()
+        for journal in staging.glob('*.json'):
+            try:
+                record = json.loads(journal.read_text(encoding='utf-8'))
+                if Path(record['destination']) == destination:
+                    return True
+            except (OSError, ValueError, TypeError, KeyError):
+                logger.warning(f"Не удалось прочитать временную запись: {journal}")
+        return False
+
     def recover_files(self):
         staging = self.staging_dir()
         if not staging.exists():
@@ -55,17 +66,31 @@ class MusicManager:
                     record = json.loads(journal.read_text(encoding='utf-8'))
                     staged = staging / (journal.stem + '.tmp')
                     destination = Path(record['destination'])
+                    if (not destination.is_absolute() or not destination.resolve().is_relative_to(MUSIC_DIR.resolve())
+                            or staged.is_symlink() or journal.is_symlink()):
+                        logger.warning(f"Недопустимый временный файл: {journal}")
+                        continue
                     row = self.db.sql.execute(
                         "SELECT 1 FROM tracks WHERE file_path = ?", (str(destination),)
                     ).fetchone()
                     if record['operation'] == 'upload':
-                        if staged.exists() and destination.exists() and not row:
+                        if not staged.exists() and destination.exists() and not row:
+                            logger.warning(f"Неоднозначный временный файл: {journal}")
+                            continue
+                        if staged.exists() and destination.exists():
                             if not os.path.samefile(staged, destination):
                                 logger.warning(f"Неоднозначный временный файл: {journal}")
                                 continue
-                            destination.unlink()
+                            if not row:
+                                destination.unlink()
+                        elif row and not destination.exists():
+                            logger.warning(f"Неоднозначный временный файл: {journal}")
+                            continue
                         staged.unlink(missing_ok=True)
                     elif record['operation'] == 'delete':
+                        if row and not staged.exists() and not destination.exists():
+                            logger.warning(f"Неоднозначный временный файл: {journal}")
+                            continue
                         if staged.exists() and row:
                             if destination.exists():
                                 logger.warning(f"Неоднозначный временный файл: {journal}")
@@ -78,7 +103,7 @@ class MusicManager:
                         logger.warning(f"Неизвестный временный файл: {journal}")
                         continue
                     journal.unlink()
-                except (OSError, ValueError, KeyError) as e:
+                except (OSError, ValueError, KeyError, TypeError) as e:
                     logger.warning(f"Не удалось восстановить временный файл {journal}: {e}")
             for staged in staging.glob('*.tmp'):
                 if not staged.with_suffix('.json').exists():
@@ -112,6 +137,9 @@ class MusicManager:
                 self.db.sql.rollback()
                 return 'duplicate'
 
+            if self.has_pending_file(destination):
+                self.db.sql.rollback()
+                return 'collision'
             destination.parent.mkdir(parents=True, exist_ok=True)
             journal.write_text(json.dumps({'operation': 'upload', 'destination': str(destination)}), encoding='utf-8')
             try:
@@ -128,16 +156,20 @@ class MusicManager:
             committed = True
             return 'added'
         except BaseException:
-            self.db.sql.rollback()
-            raise
-        finally:
             try:
                 if published and not committed:
                     destination.unlink(missing_ok=True)
-                staged.unlink(missing_ok=True)
-                journal.unlink(missing_ok=True)
-            except OSError as e:
-                logger.error(f"Не удалось очистить временный файл {staged}: {e}")
+                    published = False
+            finally:
+                self.db.sql.rollback()
+            raise
+        finally:
+            if not published or committed:
+                try:
+                    staged.unlink(missing_ok=True)
+                    journal.unlink(missing_ok=True)
+                except OSError as e:
+                    logger.error(f"Не удалось очистить временный файл {staged}: {e}")
 
     def add_music_file(self, file_path, printLogs=False):
         file_path = Path(file_path)
@@ -171,6 +203,9 @@ class MusicManager:
                 return False
 
             destination = Path(track[0])
+            if self.has_pending_file(destination):
+                self.db.sql.rollback()
+                return False
             if destination.exists():
                 staging.mkdir(parents=True, exist_ok=True)
                 journal.write_text(json.dumps({'operation': 'delete', 'destination': str(destination)}), encoding='utf-8')
@@ -197,18 +232,24 @@ class MusicManager:
             logger.info(f"Трек '{track[1]}' | {track[2]} (ID: {track_id}) успешно удален")
             return True
         except Exception as e:
-            self.db.sql.rollback()
-            logger.error(f"Ошибка при удалении трека: {e}")
-            return False
-        finally:
             try:
                 if moved and not committed:
                     os.replace(staged, destination)
-                if committed:
-                    staged.unlink(missing_ok=True)
-                journal.unlink(missing_ok=True)
-            except OSError as e:
-                logger.error(f"Не удалось завершить восстановление файла {destination}: {e}")
+                    moved = False
+            except OSError as restore_error:
+                logger.error(f"Не удалось восстановить файл {destination}: {restore_error}")
+            finally:
+                self.db.sql.rollback()
+            logger.error(f"Ошибка при удалении трека: {e}")
+            return False
+        finally:
+            if not moved or committed:
+                try:
+                    if committed:
+                        staged.unlink(missing_ok=True)
+                    journal.unlink(missing_ok=True)
+                except OSError as e:
+                    logger.error(f"Не удалось очистить временный файл {staged}: {e}")
 
 
 class Music_DB_Manager:
