@@ -155,3 +155,22 @@ def test_stream_closes_file_on_disconnect(player):
     with pytest.raises(Exception):
         asyncio.run(response(scope, receive, send))
     assert response.file.closed
+
+
+def test_fifo_is_rejected_before_open(player, tmp_path, monkeypatch):
+    import os
+    if not hasattr(os, 'mkfifo'):
+        pytest.skip('FIFO is not supported on this platform')
+    _, path = player
+    fifo = path.parent / 'fifo.wav'
+    os.mkfifo(fifo)
+    real_open = Path.open
+
+    def reject_fifo(file_path, *args, **kwargs):
+        assert file_path != fifo
+        return real_open(file_path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', reject_fifo)
+    with pytest.raises(Exception) as error:
+        streaming.stream_file(str(fifo), None)
+    assert error.value.status_code == 404

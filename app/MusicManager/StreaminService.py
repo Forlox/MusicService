@@ -58,6 +58,8 @@ def stream_file(path: str, request: Request):
         file_path = file_path.resolve()
         if not file_path.is_relative_to(MUSIC_DIR.resolve()):
             raise HTTPException(status_code=404, detail="Track not found")
+        if not file_path.is_file():
+            raise HTTPException(status_code=404, detail="Track not found")
         file = file_path.open('rb')
         try:
             info = os.fstat(file.fileno())
