@@ -32,14 +32,14 @@ def add_tracks(sql, user_id: str, track_ids: list[int]):
 
 def add_after_position(sql, user_id: str, track_id: int, current_position: int):
     queue = Queue(sql)
-    added = queue.add_after_position(user_id, track_id, current_position)
-    if not added:
+    position = queue.add_after_position(user_id, track_id, current_position)
+    if position is False:
         logger.warning(f"Не удалось вставить трек {track_id} в очередь пользователя {user_id}")
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Трек с id {track_id} не найден"
         )
-    return {"added": track_id, "position": current_position + 1}
+    return {"added": track_id, "position": position}
 
 def remove_track(sql, user_id: str, position: int):
     queue = Queue(sql)

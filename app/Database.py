@@ -33,6 +33,28 @@ def transaction(method):
 
     return wrapped
 
+def existing_tracks(sql, track_ids):
+    ids = list(set(track_ids))
+    found = set()
+    for start in range(0, len(ids), 900):
+        batch = ids[start:start + 900]
+        placeholders = ','.join('?' for _ in batch)
+        rows = sql.execute(f"SELECT id FROM tracks WHERE id IN ({placeholders})", batch)
+        found.update(row[0] for row in rows)
+    return found
+
+def repair_positions(sql, table, group, tie):
+    sql.execute(f"""
+        WITH positions AS (
+            SELECT rowid AS item, ROW_NUMBER() OVER (
+                PARTITION BY {group} ORDER BY position, {tie}
+            ) - 1 AS new_position FROM {table}
+        )
+        UPDATE {table} SET position = (
+            SELECT new_position FROM positions WHERE item = {table}.rowid
+        ) WHERE position != (SELECT new_position FROM positions WHERE item = {table}.rowid)
+    """)
+
 def sql_console():
     sql = open_connection()
     cursor = sql.cursor()
