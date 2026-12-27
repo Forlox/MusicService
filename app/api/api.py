@@ -67,7 +67,7 @@ async def validation_error(request: Request, error: RequestValidationError):
 #  - настройка стриминга/скачивания в разных форматах сжатия
 
 @app.post("/token")
-async def get_token(credentials: HTTPBasicCredentials = Depends(basic_scheme)):
+def get_token(credentials: HTTPBasicCredentials = Depends(basic_scheme)):
     try:
         token = keycloak_openid.token(
             username=credentials.username,

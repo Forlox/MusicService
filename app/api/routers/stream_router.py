@@ -19,7 +19,7 @@ stream_router = APIRouter(
 BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000")
 
 @stream_router.get("/{track_id}/url", description='Получаем ссылку на стрим через bearer токен')
-async def get_stream_url(track_id: int, current_user: dict = Depends(get_current_user), sql=Depends(get_connection)):
+def get_stream_url(track_id: int, current_user: dict = Depends(get_current_user), sql=Depends(get_connection)):
     track_path = music.get_track_file_path_by_id(sql, track_id)
     if not track_path:
         logger.warning(f"Запрос стрим-ссылки на отсутствующий трек {track_id}")
@@ -32,7 +32,7 @@ async def get_stream_url(track_id: int, current_user: dict = Depends(get_current
     return { "url": f"{BASE_URL}/stream/play/{track_id}?token={token}" }
 
 @stream_router.get("/play/{track_id}")
-async def play_stream(track_id: int, request: Request, token: str, sql=Depends(get_connection)):
+def play_stream(track_id: int, request: Request, token: str, sql=Depends(get_connection)):
     stream = verify_stream_token(token, track_id)
     if not stream:
         raise HTTPException(

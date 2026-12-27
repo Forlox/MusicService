@@ -26,23 +26,23 @@ def catalog_query(method, *args):
         raise HTTPException(status_code=500, detail="Catalog error")
 
 @track_router.get("/search", dependencies=[Depends(require_active_user())])
-async def search_tracks(query: str, sql=Depends(get_connection)):
+def search_tracks(query: str, sql=Depends(get_connection)):
     return catalog_query(music.search_tracks, sql, query)
 
 @track_router.get("/album", dependencies=[Depends(require_active_user())])
-async def get_album(album: str, author: str | None = None, sql=Depends(get_connection)):
+def get_album(album: str, author: str | None = None, sql=Depends(get_connection)):
     return catalog_query(music.get_tracks_by_album, sql, album, author)
 
 @track_router.get("/author", dependencies=[Depends(require_active_user())])
-async def get_author_tracks(author: str, sql=Depends(get_connection)):
+def get_author_tracks(author: str, sql=Depends(get_connection)):
     return catalog_query(music.get_tracks_by_author, sql, author)
 
 @track_router.get('/', dependencies=[Depends(require_active_user())])
-async def track_list(sql=Depends(get_connection)):
+def track_list(sql=Depends(get_connection)):
     return catalog_query(music.get_track_list, sql)
 
 @track_router.get("/{track_id}", dependencies=[Depends(require_active_user())])
-async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
+def get_track_by_id(track_id: int, sql=Depends(get_connection)):
     track = catalog_query(music.get_track_by_id, sql, track_id)
     if track is None:
         raise HTTPException(status_code=404, detail="Track not found")
@@ -50,24 +50,24 @@ async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
 
 @track_router.post("/add", dependencies=[Depends(require_roles("upload"))],
                    description="Требует роль upload. Существование файла проверяет по метаданным: название, автор, альбом, год.")
-async def add_music_file(file: UploadFile = File(...), sql=Depends(get_connection)):
+def add_music_file(file: UploadFile = File(...), sql=Depends(get_connection)):
     filename = file.filename or ''
     extension = Path(filename).suffix.lower()
 
     if (not filename or filename in {'.', '..'} or ntpath.basename(filename) != filename
             or '/' in filename or '\\' in filename or ':' in filename
             or filename.rstrip(' .') != filename or any(ord(char) < 32 for char in filename)):
-        await file.close()
+        file.file.close()
         raise HTTPException(status_code=400, detail="Некорректное имя файла")
 
     if extension not in ALLOWED_EXTENSIONS:
-        await file.close()
+        file.file.close()
         raise HTTPException(status_code=400, detail=f"Поддерживаемые файлы: {', '.join(sorted(ALLOWED_EXTENSIONS))}")
 
     try:
         result = MusicManager(sql).upload_file(file.file, filename)
     finally:
-        await file.close()
+        file.file.close()
 
     if result == 'invalid':
         raise HTTPException(status_code=400, detail="Не удалось прочитать файл")
@@ -81,7 +81,7 @@ async def add_music_file(file: UploadFile = File(...), sql=Depends(get_connectio
     }
 
 @track_router.delete("/{track_id}", dependencies=[Depends(require_roles("manage"))])
-async def delete_track(track_id: int, sql=Depends(get_connection)):
+def delete_track(track_id: int, sql=Depends(get_connection)):
     deleted = music.delete_track_by_id(sql, track_id)
     logger.info(f"Запрос удаления трека {track_id}: {'удален' if deleted else 'не удален'}")
     return {"deleted": deleted}

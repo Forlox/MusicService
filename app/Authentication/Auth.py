@@ -88,7 +88,7 @@ def check_active_user(sql, user_id):
         raise HTTPException(status_code=403, detail="Account is not activated")
 
 
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)) -> dict:
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)) -> dict:
     try:
         keys = jwk.JWKSet()
         for cert in keycloak_openid.certs()['keys']:
@@ -122,7 +122,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(b
     return decoded
 
 
-async def get_admin_user(token_data: dict = Depends(get_current_user)):
+def get_admin_user(token_data: dict = Depends(get_current_user)):
     if not has_role(token_data, "admin"):
         raise HTTPException(status_code=403, detail="Admin role required")
     return token_data
@@ -138,7 +138,7 @@ def has_role(token_data: dict, role: str) -> bool:
     return role in get_user_roles(token_data)
 
 def require_roles(*roles: str):
-    async def checker(token_data: dict = Depends(get_current_user)):
+    def checker(token_data: dict = Depends(get_current_user)):
         if has_role(token_data, "admin") or any(has_role(token_data, role) for role in roles):
             return token_data
         raise HTTPException(status_code=403, detail="Insufficient permissions")
@@ -146,11 +146,11 @@ def require_roles(*roles: str):
 
 
 def require_active_user():
-    async def checker(token_data: dict = Depends(get_current_user)):
+    def checker(token_data: dict = Depends(get_current_user)):
         return token_data
     return checker
 
-async def get_current_user_from_basic(credentials: HTTPBasicCredentials = Depends(basic_scheme), ) -> dict:
+def get_current_user_from_basic(credentials: HTTPBasicCredentials = Depends(basic_scheme), ) -> dict:
     """Аутентификация по логину/паролю (HTTP Basic)"""
     try:
         token = keycloak_openid.token(

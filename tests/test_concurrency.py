@@ -29,3 +29,39 @@ def test_keycloak_clients_are_isolated_between_threads():
 
     assert first[0] is not second[0]
     assert first[1] is not second[1]
+
+
+def test_login_does_not_block_independent_request():
+    import asyncio
+    from threading import Event
+    import httpx
+    from fastapi import FastAPI
+    from api.api import get_token, keycloak_openid
+
+    started = Event()
+    release = Event()
+    application = FastAPI()
+    application.add_api_route('/token', get_token, methods=['POST'])
+
+    @application.get('/check')
+    async def check():
+        return {'ok': True}
+
+    def slow_login(**kwargs):
+        started.set()
+        assert release.wait(5)
+        return {'access_token': 'token'}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url='http://test') as client:
+            task = asyncio.create_task(client.post('/token', auth=('name', 'password')))
+            try:
+                assert await asyncio.to_thread(started.wait, 2)
+                response = await asyncio.wait_for(client.get('/check'), 2)
+                assert response.json() == {'ok': True}
+            finally:
+                release.set()
+            assert (await task).status_code == 200
+
+    with patch.object(keycloak_openid, 'token', side_effect=slow_login):
+        asyncio.run(run())
