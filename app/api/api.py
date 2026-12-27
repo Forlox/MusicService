@@ -4,7 +4,10 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[2] / '.env')
 
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasicCredentials
 from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
 from Authentication.Auth import basic_scheme, keycloak_openid
@@ -48,6 +51,14 @@ async def lifespan(app):
     yield
 
 app = FastAPI(lifespan=lifespan)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.method == 'POST' and request.url.path.rstrip('/') == '/users':
+        details = [{key: item[key] for key in ('type', 'loc', 'msg') if key in item}
+                   for item in error.errors()]
+        return JSONResponse(status_code=422, content={'detail': details})
+    return await request_validation_exception_handler(request, error)
 
 # TODO
 #  нужны эндпоинты:

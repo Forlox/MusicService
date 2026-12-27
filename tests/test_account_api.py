@@ -26,3 +26,22 @@ def test_create_user_accepts_json_only():
     assert query.status_code == 422
     assert mixed.status_code == 400
     assert create.call_count == 1
+
+
+def test_invalid_user_body_does_not_echo_password():
+    app.dependency_overrides[get_admin_user] = lambda: {'sub': 'admin'}
+    app.dependency_overrides[get_connection] = lambda: None
+    try:
+        client = TestClient(app)
+        responses = [
+            client.post('/users/', json={'password': 'secret12'}),
+            client.post('/users/', json={'username': 'name', 'password': {'secret12': 'value'}}),
+            client.post('/users/', content='{"username":"name","password":"secret12"', headers={'content-type': 'application/json'}),
+        ]
+    finally:
+        app.dependency_overrides.clear()
+
+    for response in responses:
+        assert response.status_code == 422
+        assert 'secret12' not in response.text
+        assert all('input' not in item and 'ctx' not in item for item in response.json()['detail'])
