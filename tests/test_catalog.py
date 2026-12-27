@@ -71,3 +71,15 @@ def test_search_first_page_limits_results_without_count(catalog):
     assert len(results) == 50
     assert not any('COUNT(' in statement.upper() for statement in statements)
     assert len(search_tracks(sql, 'альфа', page=2)) == 10
+
+
+def test_catalog_error_does_not_expose_details(catalog, caplog):
+    from unittest.mock import patch
+    client, _ = catalog
+
+    with patch('api.routers.tracks_router.music.get_tracks_by_author', side_effect=sqlite3.OperationalError('private database detail')):
+        response = client.get('/tracks/author', params={'author': 'Другой'})
+
+    assert response.status_code == 500
+    assert response.json()['detail'] == 'Catalog error'
+    assert 'private database detail' not in response.text + caplog.text

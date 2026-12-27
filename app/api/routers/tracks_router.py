@@ -18,25 +18,32 @@ track_router = APIRouter(
     dependencies=[Depends(get_current_user)],
 )
 
+def catalog_query(method, *args):
+    try:
+        return method(*args)
+    except Exception:
+        logger.error("Ошибка получения данных каталога")
+        raise HTTPException(status_code=500, detail="Catalog error")
+
 @track_router.get("/search", dependencies=[Depends(require_active_user())])
 async def search_tracks(query: str, sql=Depends(get_connection)):
-    return music.search_tracks(sql, query)
+    return catalog_query(music.search_tracks, sql, query)
 
 @track_router.get("/album", dependencies=[Depends(require_active_user())])
 async def get_album(album: str, author: str | None = None, sql=Depends(get_connection)):
-    return music.get_tracks_by_album(sql, album, author)
+    return catalog_query(music.get_tracks_by_album, sql, album, author)
 
 @track_router.get("/author", dependencies=[Depends(require_active_user())])
 async def get_author_tracks(author: str, sql=Depends(get_connection)):
-    return music.get_tracks_by_author(sql, author)
+    return catalog_query(music.get_tracks_by_author, sql, author)
 
 @track_router.get('/', dependencies=[Depends(require_active_user())])
 async def track_list(sql=Depends(get_connection)):
-    return music.get_track_list(sql)
+    return catalog_query(music.get_track_list, sql)
 
 @track_router.get("/{track_id}", dependencies=[Depends(require_active_user())])
 async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
-    track = music.get_track_by_id(sql, track_id)
+    track = catalog_query(music.get_track_by_id, sql, track_id)
     if track is None:
         raise HTTPException(status_code=404, detail="Track not found")
     return track
