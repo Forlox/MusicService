@@ -36,20 +36,6 @@ python app/main.py
 
 После запуска Swagger UI доступен по адресу `http://127.0.0.1:8000/docs`.
 
-Создание пользователя через `POST /users/` доступно администратору. Передайте bearer-токен администратора и JSON:
-
-```json
-{
-  "username": "example",
-  "password": "example-password",
-  "email": "example@example.com",
-  "first_name": "",
-  "last_name": ""
-}
-```
-
-Для тестов установите `pip install -r requirements-dev.txt`, затем выполните `python -B -m pytest -q`.
-
 ## Что под капотом?
 - **Python** - весь backend
 - **SQLite3** - БД для хранения данных о плейлистах, треках и т.п.
