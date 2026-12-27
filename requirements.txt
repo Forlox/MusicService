@@ -4,3 +4,5 @@ python-dotenv==1.2.5
 python-keycloak==7.1.1
 python-multipart==0.0.37
 mutagen==1.48.1
+pydantic==2.14.4
+jwcrypto==1.6.4
