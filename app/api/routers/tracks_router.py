@@ -22,10 +22,6 @@ track_router = APIRouter(
 async def search_tracks(query: str, sql=Depends(get_connection)):
     return music.search_tracks(sql, query)
 
-@track_router.get("/{track_id}", dependencies=[Depends(require_active_user())])
-async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
-    return music.get_track_by_id(sql, track_id)
-
 @track_router.get("/album", dependencies=[Depends(require_active_user())])
 async def get_album(album: str, author: str | None = None, sql=Depends(get_connection)):
     return music.get_tracks_by_album(sql, album, author)
@@ -37,6 +33,13 @@ async def get_author_tracks(author: str, sql=Depends(get_connection)):
 @track_router.get('/', dependencies=[Depends(require_active_user())])
 async def track_list(sql=Depends(get_connection)):
     return music.get_track_list(sql)
+
+@track_router.get("/{track_id}", dependencies=[Depends(require_active_user())])
+async def get_track_by_id(track_id: int, sql=Depends(get_connection)):
+    track = music.get_track_by_id(sql, track_id)
+    if track is None:
+        raise HTTPException(status_code=404, detail="Track not found")
+    return track
 
 @track_router.post("/add", dependencies=[Depends(require_roles("upload"))],
                    description="Требует роль upload. Существование файла проверяет по метаданным: название, автор, альбом, год.")
