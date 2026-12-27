@@ -1,6 +1,7 @@
 .env
 .venv/
 app/Music
+app/.music-staging/
 old_DBs
 /app/DB.db
 __pycache__/
