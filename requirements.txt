@@ -1,6 +1,6 @@
-fastapi
-uvicorn
-python-dotenv
-python-keycloak
-python-multipart
-mutagen
+fastapi==0.168.5
+uvicorn==0.58.0
+python-dotenv==1.2.5
+python-keycloak==7.1.1
+python-multipart==0.0.37
+mutagen==1.48.1
