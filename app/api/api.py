@@ -35,7 +35,7 @@ async def lifespan(app):
         sql.execute("BEGIN IMMEDIATE")
         try:
             repair_positions(sql, 'queue_tracks', 'queue_id', 'id')
-            repair_positions(sql, 'playlist_tracks', 'playlist_id', 'track_id')
+            repair_positions(sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id')
             sql.commit()
         except BaseException:
             sql.rollback()

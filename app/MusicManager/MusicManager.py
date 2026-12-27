@@ -229,7 +229,7 @@ class MusicManager:
 
             self.db.sql.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
             for table, group, tie in (('queue_tracks', 'queue_id', 'id'),
-                                      ('playlist_tracks', 'playlist_id', 'track_id')):
+                                      ('playlist_tracks', 'playlist_id', 'added_at, track_id')):
                 self.db.sql.execute(f"""
                     WITH positions AS (
                         SELECT rowid AS item, ROW_NUMBER() OVER (

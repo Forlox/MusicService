@@ -150,6 +150,6 @@ def track_list(sql, playlist_id):
         FROM playlist_tracks pt
         JOIN tracks t ON pt.track_id = t.id
         WHERE pt.playlist_id = ?
-        ORDER BY pt.position ASC, pt.track_id ASC
+        ORDER BY pt.position ASC, pt.added_at ASC, pt.track_id ASC
     """, (playlist_id,))
     return [dict(row) for row in cursor.fetchall()]

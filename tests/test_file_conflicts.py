@@ -142,10 +142,12 @@ def test_library_delete_repairs_queue_and_playlist_positions(manager, tmp_path):
     playlist = Playlist(manager.db.sql)
     queue.create('user', [1, 2, 3])
     playlist_id, _ = playlist.create('name', track_ids=[1, 2, 3])
+    manager.db.sql.execute("UPDATE playlist_tracks SET position = 4, added_at = CASE track_id WHEN 3 THEN '2020' ELSE '2021' END")
+    manager.db.sql.commit()
 
     assert manager.delete_track(2)
 
     queue_rows = manager.db.sql.execute('SELECT track_id, position FROM queue_tracks ORDER BY position').fetchall()
     playlist_rows = manager.db.sql.execute('SELECT track_id, position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position', (playlist_id,)).fetchall()
     assert queue_rows == [(1, 0), (3, 1)]
-    assert playlist_rows == [(1, 0), (3, 1)]
+    assert playlist_rows == [(3, 0), (1, 1)]

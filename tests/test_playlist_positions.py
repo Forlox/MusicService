@@ -42,12 +42,14 @@ def test_create_and_add_keep_first_duplicate_without_gaps(playlist):
 def test_repair_uses_position_and_track_id_as_tiebreaker(playlist):
     playlist_id, _ = playlist.create('name', 'first', [3, 2, 1])
     playlist.sql.execute('UPDATE playlist_tracks SET position = 4 WHERE playlist_id = ?', (playlist_id,))
+    playlist.sql.execute("UPDATE playlist_tracks SET added_at = CASE track_id WHEN 3 THEN '2020-01-01' WHEN 2 THEN '2021-01-01' ELSE '2022-01-01' END")
     playlist.sql.commit()
 
-    repair_positions(playlist.sql, 'playlist_tracks', 'playlist_id', 'track_id')
+    assert [row['id'] for row in interface.track_list(playlist.sql, playlist_id)] == [3, 2, 1]
+    repair_positions(playlist.sql, 'playlist_tracks', 'playlist_id', 'added_at, track_id')
     playlist.sql.commit()
 
-    assert [(row['id'], row['position']) for row in interface.track_list(playlist.sql, playlist_id)] == [(1, 0), (2, 1), (3, 2)]
+    assert [(row['id'], row['position']) for row in interface.track_list(playlist.sql, playlist_id)] == [(3, 0), (2, 1), (1, 2)]
 
 
 def test_list_filters_owners_before_fetching_logins(playlist):
