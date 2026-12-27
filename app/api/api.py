@@ -72,14 +72,23 @@ async def get_token(credentials: HTTPBasicCredentials = Depends(basic_scheme)):
             username=credentials.username,
             password=credentials.password
         )
+        access_token = token.get("access_token") if isinstance(token, dict) else None
+        if not isinstance(access_token, str) or not access_token.strip():
+            logger.warning("Некорректный ответ сервиса аутентификации")
+            raise HTTPException(status_code=502, detail="Invalid authentication service response")
         logger.info(f"Выдан токен пользователю {credentials.username}")
-        return {"access_token": token["access_token"], "token_type": "bearer"}
+        return {"access_token": access_token, "token_type": "bearer"}
     except KeycloakAuthenticationError:
         logger.warning("Неудачная попытка входа")
         raise HTTPException(status_code=401, detail="Invalid credentials")
     except KeycloakError:
         logger.warning("Сервис аутентификации недоступен")
         raise HTTPException(status_code=503, detail="Authentication service unavailable")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.warning("Некорректный ответ сервиса аутентификации")
+        raise HTTPException(status_code=502, detail="Invalid authentication service response")
 
 app.include_router(user_router)
 app.include_router(track_router)

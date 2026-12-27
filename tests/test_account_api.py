@@ -45,3 +45,17 @@ def test_invalid_user_body_does_not_echo_password():
         assert response.status_code == 422
         assert 'secret12' not in response.text
         assert all('input' not in item and 'ctx' not in item for item in response.json()['detail'])
+
+
+def test_login_rejects_malformed_provider_responses_without_leaking(caplog):
+    client = TestClient(app)
+    for value in (b'raw-secret', [], {}, {'access_token': ''}, {'access_token': 123}):
+        with patch('api.api.keycloak_openid.token', return_value=value):
+            response = client.post('/token', auth=('name', 'password'))
+        assert response.status_code == 502
+        assert 'raw-secret' not in response.text
+
+    with patch('api.api.keycloak_openid.token', side_effect=TypeError('raw-secret')):
+        response = client.post('/token', auth=('name', 'password'))
+    assert response.status_code == 502
+    assert 'raw-secret' not in response.text + caplog.text
