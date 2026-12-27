@@ -19,16 +19,24 @@ def get_connection():
     finally:
         connection.close()
 
+def raise_if_busy(error):
+    if isinstance(error, sqlite3.OperationalError):
+        code = getattr(error, 'sqlite_errorcode', 0) & 255
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            from fastapi import HTTPException
+            raise HTTPException(status_code=503, detail="Database busy", headers={"Retry-After": "1"}) from error
+
 def transaction(method):
     @wraps(method)
     def wrapped(self, *args, **kwargs):
-        self.sql.execute("BEGIN IMMEDIATE")
         try:
+            self.sql.execute("BEGIN IMMEDIATE")
             result = method(self, *args, **kwargs)
             self.sql.commit()
             return result
-        except BaseException:
+        except BaseException as e:
             self.sql.rollback()
+            raise_if_busy(e)
             raise
 
     return wrapped

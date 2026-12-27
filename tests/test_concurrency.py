@@ -65,3 +65,31 @@ def test_login_does_not_block_independent_request():
 
     with patch.object(keycloak_openid, 'token', side_effect=slow_login):
         asyncio.run(run())
+
+
+def test_locked_database_returns_retryable_response(tmp_path):
+    import sqlite3
+    from fastapi.testclient import TestClient
+    from api.api import app
+    from Database import get_connection
+    from Authentication.Auth import get_current_user
+    from Queue.Queue import Queue
+
+    path = tmp_path / 'database.db'
+    first = sqlite3.connect(path, check_same_thread=False)
+    second = sqlite3.connect(path, timeout=0, check_same_thread=False)
+    first.execute('CREATE TABLE tracks (id INTEGER PRIMARY KEY)')
+    Queue(first).create_sql_tables()
+    first.execute('BEGIN IMMEDIATE')
+    app.dependency_overrides[get_connection] = lambda: second
+    app.dependency_overrides[get_current_user] = lambda: {'sub': 'user'}
+    try:
+        response = TestClient(app).post('/queue/', json=[])
+    finally:
+        app.dependency_overrides.clear()
+        first.rollback()
+        first.close()
+        second.close()
+
+    assert response.status_code == 503
+    assert response.headers['retry-after'] == '1'

@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import sqlite3
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBasicCredentials
 from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError, KeycloakPostError
 from Authentication.Auth import basic_scheme, keycloak_openid
+from Database import raise_if_busy
 from api.routers.tracks_router import track_router
 from api.routers.users_router import user_router
 from api.routers.playlist_router import playlist_router
@@ -52,6 +54,14 @@ async def lifespan(app):
     yield
 
 app = FastAPI(lifespan=lifespan)
+
+@app.exception_handler(sqlite3.OperationalError)
+async def database_error(request: Request, error: sqlite3.OperationalError):
+    try:
+        raise_if_busy(error)
+    except HTTPException as e:
+        return JSONResponse(status_code=e.status_code, content={"detail": e.detail}, headers=e.headers)
+    return JSONResponse(status_code=500, content={"detail": "Database error"})
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request: Request, error: RequestValidationError):

@@ -1,5 +1,5 @@
 from MusicManager.FileManager import FileManager, MUSIC_DIR, scan
-from Database import transaction
+from Database import transaction, raise_if_busy
 from pathlib import Path
 import os
 import logging
@@ -254,6 +254,7 @@ class MusicManager:
                 logger.error(f"Не удалось восстановить файл {destination}: {restore_error}")
             finally:
                 self.db.sql.rollback()
+            raise_if_busy(e)
             logger.error(f"Ошибка при удалении трека: {e}")
             return False
         finally:

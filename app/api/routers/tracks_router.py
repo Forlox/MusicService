@@ -1,4 +1,4 @@
-from Database import get_connection
+from Database import get_connection, raise_if_busy
 from pathlib import Path
 import ntpath
 import logging
@@ -21,7 +21,8 @@ track_router = APIRouter(
 def catalog_query(method, *args):
     try:
         return method(*args)
-    except Exception:
+    except Exception as e:
+        raise_if_busy(e)
         logger.error("Ошибка получения данных каталога")
         raise HTTPException(status_code=500, detail="Catalog error")
 
