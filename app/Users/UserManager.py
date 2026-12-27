@@ -319,6 +319,15 @@ class UserManager:
     def is_admin(self, keycloak_id: str) -> bool:
         return "admin" in self._user_roles(keycloak_id)
 
+    def sync_admin_role(self, keycloak_id):
+        is_admin = self.is_admin(keycloak_id)
+        try:
+            self.local.update_local_user(keycloak_id, is_admin=is_admin)
+        except Exception as e:
+            self.local.sql.rollback()
+            raise_if_busy(e)
+            raise HTTPException(status_code=500, detail="Local database error") from e
+
     def assign_admin_role(self, keycloak_id: str) -> None:
         """Назначает пользователю роль admin в Keycloak и обновляет is_admin в БД"""
         try:
@@ -338,14 +347,7 @@ class UserManager:
             logger.error("Keycloak assign_realm_roles failed")
             raise provider_error(e) from e
 
-        # Обновляем локально
-        try:
-            self.local.update_local_user(keycloak_id, is_admin=True)
-            logger.info(f"Updated local admin flag for {keycloak_id}")
-        except Exception as e:
-            raise_if_busy(e)
-            logger.error(f"Local update admin flag failed: {e}")
-            # Не откатываем Keycloak, но логируем
+        self.sync_admin_role(keycloak_id)
 
     def remove_admin_role(self, keycloak_id: str) -> None:
         try:
@@ -353,7 +355,7 @@ class UserManager:
             user_roles = self.keycloak.get_realm_roles_of_user(keycloak_id)
             admin_role = next((r for r in user_roles if r["name"] == "admin"), None)
             if not admin_role:
-                # Роль уже снята
+                self.sync_admin_role(keycloak_id)
                 return
             self.keycloak.delete_realm_roles_of_user(user_id=keycloak_id, roles=[admin_role])
             logger.info(f"Removed admin role from {keycloak_id}")
@@ -361,13 +363,7 @@ class UserManager:
             logger.error("Keycloak remove admin role failed")
             raise provider_error(e) from e
 
-        # Обновляем локально
-        try:
-            self.local.update_local_user(keycloak_id, is_admin=False)
-            logger.info(f"Updated local admin flag for {keycloak_id}")
-        except Exception as e:
-            raise_if_busy(e)
-            logger.error(f"Local update admin flag failed: {e}")
+        self.sync_admin_role(keycloak_id)
 
     def get_user(self, keycloak_id: str) -> Dict:
         """Возвращает пользователя из Keycloak"""
@@ -498,6 +494,8 @@ class UserManager:
             raise provider_error(e) from e
 
         if any(r.get("name") == role_name for r in user_roles):
+            if role_name == "admin":
+                self.sync_admin_role(keycloak_id)
             return "already"
 
         try:
@@ -508,11 +506,7 @@ class UserManager:
             raise provider_error(e) from e
 
         if role_name == "admin":
-            try:
-                self.local.update_local_user(keycloak_id, is_admin=True)
-            except Exception as e:
-                raise_if_busy(e)
-                logger.error(f"Local update admin flag failed: {e}")
+            self.sync_admin_role(keycloak_id)
 
         return "added"
 
@@ -528,6 +522,8 @@ class UserManager:
             raise provider_error(e) from e
 
         if not role:
+            if role_name == "admin":
+                self.sync_admin_role(keycloak_id)
             return "already"
 
         try:
@@ -538,10 +534,6 @@ class UserManager:
             raise provider_error(e) from e
 
         if role_name == "admin":
-            try:
-                self.local.update_local_user(keycloak_id, is_admin=False)
-            except Exception as e:
-                raise_if_busy(e)
-                logger.error(f"Local update admin flag failed: {e}")
+            self.sync_admin_role(keycloak_id)
 
         return "removed"

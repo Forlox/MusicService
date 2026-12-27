@@ -207,3 +207,49 @@ def test_revoke_happens_after_local_deactivation(tmp_path):
     finally:
         writer.close()
         reader.close()
+
+
+def test_admin_role_retry_reconciles_after_database_lock(tmp_path):
+    import sqlite3
+    import pytest
+    from unittest.mock import Mock
+    from fastapi import HTTPException
+    from Users.Users import Users
+    from Users.UserManager import UserManager
+
+    path = tmp_path / 'accounts.db'
+    connection = sqlite3.connect(path, timeout=0)
+    blocker = sqlite3.connect(path)
+    connection.row_factory = sqlite3.Row
+    Users(connection).create_sql_tables()
+    Users(connection).create_local_user('user', 'name', is_active=True)
+    manager = UserManager(connection)
+    manager.keycloak = Mock()
+    roles = []
+    manager.keycloak.get_realm_roles.return_value = [{'name': 'admin'}]
+    manager.keycloak.get_realm_roles_of_user.side_effect = lambda _: list(roles)
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.side_effect = lambda _: list(roles)
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
+    manager.keycloak.assign_realm_roles.side_effect = lambda **kwargs: roles.append({'name': 'admin'})
+    manager.keycloak.delete_realm_roles_of_user.side_effect = lambda **kwargs: roles.clear()
+
+    try:
+        blocker.execute('BEGIN IMMEDIATE')
+        with pytest.raises(HTTPException) as error:
+            manager.assign_role('user', 'admin')
+        assert error.value.status_code == 503
+        blocker.rollback()
+        assert manager.assign_role('user', 'admin') == 'already'
+        assert Users(connection).get_user_by_keycloak_id('user')['is_admin'] == 1
+
+        blocker.execute('BEGIN IMMEDIATE')
+        with pytest.raises(HTTPException) as error:
+            manager.remove_role('user', 'admin')
+        assert error.value.status_code == 503
+        blocker.rollback()
+        assert manager.remove_role('user', 'admin') == 'already'
+        assert Users(connection).get_user_by_keycloak_id('user')['is_admin'] == 0
+    finally:
+        blocker.close()
+        connection.close()

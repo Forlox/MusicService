@@ -129,7 +129,9 @@ def assign_admin_role(sql, user_id: str, admin_user: dict) -> dict:
         if not is_admin(sql, user_id):
             user_manager.assign_admin_role(user_id)
             return {"status": "admin assigned", "user_id": user_id}
-        else: return {"status": "user is already an admin", "user_id": user_id}
+        else:
+            user_manager.sync_admin_role(user_id)
+            return {"status": "user is already an admin", "user_id": user_id}
     except HTTPException:
         raise
     except Exception as e:
@@ -144,7 +146,9 @@ def remove_admin_role(sql, user_id: str, admin_user: dict) -> dict:
         if is_admin(sql, user_id):
             user_manager.remove_admin_role(user_id)
             return {"status": "admin removed", "user_id": user_id}
-        else: return {"status": "user is already not admin", "user_id": user_id}
+        else:
+            user_manager.sync_admin_role(user_id)
+            return {"status": "user is already not admin", "user_id": user_id}
     except HTTPException:
         raise
     except Exception as e:
