@@ -72,14 +72,15 @@ class FileManager:
                 yield track
         logger.info(f"Обработано файлов: {processed}, ошибок: {len(files) - processed}")
 
-    def process(self, file):
+    def process(self, file, organize=True, filename=None):
         try:
-            return self._process(file)
+            return self._process(file, organize, filename)
         except (OSError, ValueError, mutagen.MutagenError) as e:
             logger.warning(f"Не удалось обработать файл {file}: {e}")
             return None
 
-    def _process(self, file):
+    def _process(self, file, organize=True, filename=None):
+        filename = filename or file.name
         data = get_metadata(file)
         if data is None:
             logger.warning(f"Не удалось прочитать метаданные файла: {file}")
@@ -87,11 +88,11 @@ class FileManager:
 
         author = normalize_author(tag_value(data, 'artist', 'TPE1') or 'Unknown') or 'Unknown'
         album = tag_value(data, 'album', 'TALB') or None
-        title = tag_value(data, 'title', 'TIT2') or file.stem
+        title = tag_value(data, 'title', 'TIT2') or Path(filename).stem
         year = tag_value(data, 'date', 'TDRC') or None
         length = round(data.info.length)
 
-        available = 259 - utf16_length(str(MUSIC_DIR.resolve())) - utf16_length(file.name) - 2
+        available = 259 - utf16_length(str(MUSIC_DIR.resolve())) - utf16_length(filename) - 2
         if album:
             available -= 1
             if available < 2:
@@ -110,13 +111,16 @@ class FileManager:
             logger.warning(f"Путь выходит за пределы MUSIC: {folder}")
             return
 
-        folder.mkdir(parents=True, exist_ok=True)
+        if organize:
+            folder.mkdir(parents=True, exist_ok=True)
 
-        new_path = folder / file.name
+        new_path = folder / filename
         if not new_path.resolve().is_relative_to(MUSIC_DIR.resolve()):
             logger.warning(f"Путь выходит за пределы MUSIC: {new_path}")
             return
-        if file != new_path and not new_path.exists():
+        if not organize:
+            pass
+        elif file != new_path and not new_path.exists():
             shutil.move(file, new_path)
             logger.debug(f"Файл перемещен: {file} -> {new_path}")
         elif file != new_path:  # не перезаписываем другой трек с тем же именем.

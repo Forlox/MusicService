@@ -1,13 +1,14 @@
 from Database import get_connection
 from pathlib import Path
-import shutil
+import ntpath
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 
 import MusicManager.interface as music
 from Authentication.Auth import get_current_user, require_roles, require_active_user, get_admin_user
-from MusicManager.FileManager import ALLOWED_EXTENSIONS, MUSIC_DIR
+from MusicManager.FileManager import ALLOWED_EXTENSIONS
+from MusicManager.MusicManager import MusicManager
 
 logger = logging.getLogger(__name__)
 
@@ -40,31 +41,28 @@ async def track_list(sql=Depends(get_connection)):
 @track_router.post("/add", dependencies=[Depends(require_roles("upload"))],
                    description="Требует роль upload. Существование файла проверяет по метаданным: название, автор, альбом, год.")
 async def add_music_file(file: UploadFile = File(...), sql=Depends(get_connection)):
-    extension = Path(file.filename).suffix.lower()
+    filename = file.filename or ''
+    extension = Path(filename).suffix.lower()
+
+    if (not filename or filename in {'.', '..'} or ntpath.basename(filename) != filename
+            or '/' in filename or '\\' in filename or ':' in filename
+            or filename.rstrip(' .') != filename or any(ord(char) < 32 for char in filename)):
+        await file.close()
+        raise HTTPException(status_code=400, detail="Некорректное имя файла")
 
     if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Поддерживаемые файлы: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
-        )
-
-    destination = MUSIC_DIR / file.filename
+        await file.close()
+        raise HTTPException(status_code=400, detail=f"Поддерживаемые файлы: {', '.join(sorted(ALLOWED_EXTENSIONS))}")
 
     try:
-        with destination.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        result = MusicManager(sql).upload_file(file.file, filename)
     finally:
         await file.close()
 
-    added = music.add_music_file(sql, destination)
-
-    if not added:
-        destination.unlink(missing_ok=True)
-        logger.warning(f"Файл {file.filename} не добавлен (дубликат по метаданным)")
-        raise HTTPException(
-            status_code=409,
-            detail="Такой трек уже существует."
-        )
+    if result == 'invalid':
+        raise HTTPException(status_code=400, detail="Не удалось прочитать файл")
+    if result in {'duplicate', 'collision'}:
+        raise HTTPException(status_code=409, detail="Такой трек или файл уже существует.")
 
     logger.info(f"Загружен трек: {file.filename}")
     return {
