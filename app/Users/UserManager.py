@@ -215,9 +215,11 @@ class UserManager:
             raise HTTPException(status_code=404, detail="User not found in Keycloak")
 
         if "enabled" in payload:
+            revoke_user_tokens(keycloak_id)
+            if not self._get_local_user_by_keycloak_id(keycloak_id):
+                raise HTTPException(status_code=409, detail="User state requires reconciliation")
             try:
                 self.local.update_local_user(keycloak_id, is_active=False)
-                revoke_user_tokens(keycloak_id)
             except Exception as e:
                 self.local.sql.rollback()
                 raise HTTPException(status_code=500, detail="Local database error") from e
@@ -260,26 +262,32 @@ class UserManager:
 
     def delete_user(self, keycloak_id: str) -> None:
         """Удаляет пользователя из Keycloak и БД"""
+        revoke_user_tokens(keycloak_id)
         kc_user = self._get_keycloak_user(keycloak_id)
         if not kc_user:
             raise HTTPException(status_code=404, detail="User not found in Keycloak")
+        if not self._get_local_user_by_keycloak_id(keycloak_id):
+            raise HTTPException(status_code=409, detail="User state requires reconciliation")
 
-        # Удаляем из Keycloak
+        try:
+            self.local.update_local_user(keycloak_id, is_active=False)
+        except Exception as e:
+            self.local.sql.rollback()
+            raise HTTPException(status_code=500, detail="Local database error") from e
+
         try:
             self.keycloak.delete_user(keycloak_id)
-            logger.info(f"Deleted Keycloak user {keycloak_id}")
         except KeycloakError as e:
             logger.error("Keycloak delete_user failed")
             raise provider_error(e) from e
 
-        # Удаляем локально
         try:
             self.local.delete_local_user(keycloak_id)
-            logger.info(f"Deleted local user {keycloak_id}")
         except Exception as e:
-            logger.error(f"Local delete failed for {keycloak_id}: {e}")# Логируем, но не откатываем Keycloak (уже удалён)
-            # Можно выбросить исключение, но лучше просто предупредить
-            # raise HTTPException(status_code=500, detail="Local database error")
+            self.local.sql.rollback()
+            logger.error("Не удалось удалить локального пользователя; требуется сверка")
+            raise HTTPException(status_code=500, detail="User state requires reconciliation") from e
+        logger.info(f"Deleted user {keycloak_id}")
 
     def is_admin(self, keycloak_id: str) -> bool:
         return "admin" in self._user_roles(keycloak_id)

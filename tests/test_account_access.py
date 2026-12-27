@@ -213,3 +213,37 @@ def test_malformed_bearer_is_unauthorized_and_key_failure_unavailable(client):
         unavailable = test_client.get('/queue/', headers={'Authorization': 'Bearer malformed'})
     assert malformed.status_code == 401
     assert unavailable.status_code == 503
+
+
+def test_activation_without_local_user_requires_reconciliation(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': False}
+
+    with pytest.raises(Exception) as error:
+        manager.update_user('missing', enabled=True)
+
+    assert error.value.status_code == 409
+    manager.keycloak.update_user.assert_not_called()
+
+
+def test_delete_failure_revokes_links_and_does_not_report_success(client):
+    from Authentication.StreamingToken import create_stream_token, verify_stream_token
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.local.delete_local_user = Mock(side_effect=sqlite3.OperationalError('private'))
+    token = create_stream_token('user', 1)
+
+    with pytest.raises(Exception) as error:
+        manager.delete_user('user')
+
+    assert error.value.status_code == 500
+    assert verify_stream_token(token, 1) is False
+    assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
