@@ -2,6 +2,7 @@ from fastapi import HTTPException, status
 import json
 import logging
 from Playlist.Playlist import Playlist
+from Authentication.Auth import has_role
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ def check_owner_permission(sql, playlist_id: int, current_user: dict):
     try:
         owners = pl.get_owners(playlist_id)
         user_id = current_user.get("sub")
-        is_admin = "admin" in current_user.get("realm_access", {}).get("roles", [])
+        is_admin = has_role(current_user, "admin")
 
         if is_admin:
             return
@@ -125,7 +126,7 @@ def list_playlists(sql, current_user: dict = None):
 
     if current_user is not None:
         user_id = current_user.get("sub")
-        is_admin = "admin" in current_user.get("realm_access", {}).get("roles", [])
+        is_admin = has_role(current_user, "admin")
         if not is_admin:
             playlists = [playlist for playlist in playlists if user_id in playlist["owners"]]
 

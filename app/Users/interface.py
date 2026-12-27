@@ -1,6 +1,7 @@
 from typing import Optional
 from fastapi import HTTPException
 from Users.UserManager import UserManager
+from Authentication.Auth import has_role
 import logging
 
 logger = logging.getLogger(__name__)
@@ -30,9 +31,11 @@ def update_user(sql, user_id: str, current_user: dict,
     user_manager = UserManager(sql)
     # Проверка прав
     if current_user.get("sub") != user_id:
-        roles = current_user.get("realm_access", {}).get("roles", [])
-        if "admin" not in roles:
+        if not has_role(current_user, "admin"):
             raise HTTPException(status_code=403, detail="Not enough permissions to update this user")
+
+    if enabled is not None and not has_role(current_user, "admin"):
+        raise HTTPException(status_code=403, detail="Admin role required")
 
     # Собираем обновления
     updates = {}
@@ -62,8 +65,7 @@ def set_active(sql, keycloak_id: str, current_user: dict, active: bool):
 
 def delete_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     user_manager = UserManager(sql)
-    roles = current_user.get("realm_access", {}).get("roles", [])
-    if "admin" not in roles:
+    if not has_role(current_user, "admin"):
         raise HTTPException(status_code=403, detail="Admin role required")
     try:
         user_manager.delete_user(user_id)
@@ -83,8 +85,7 @@ def get_user_by_id(sql, user_id: str, current_user: dict) -> dict:
     """
     user_manager = UserManager(sql)
     if current_user.get("sub") != user_id:
-        roles = current_user.get("realm_access", {}).get("roles", [])
-        if "admin" not in roles:
+        if not has_role(current_user, "admin"):
             raise HTTPException(status_code=403, detail="Not enough permissions to view this user")
 
     try:

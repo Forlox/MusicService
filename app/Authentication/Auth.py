@@ -3,7 +3,7 @@ from fastapi import Depends, HTTPException, status
 from Database import get_connection
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials, HTTPBasic, HTTPBasicCredentials
 from keycloak import KeycloakAdmin, KeycloakOpenID
-from keycloak.exceptions import KeycloakAuthenticationError, KeycloakGetError
+from keycloak.exceptions import KeycloakAuthenticationError, KeycloakError
 
 import logging
 logger = logging.getLogger(__name__)
@@ -48,34 +48,42 @@ keycloak_admin = AdminClient()
 bearer_scheme = HTTPBearer()
 basic_scheme = HTTPBasic()
 
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), ) -> dict:
-    token = credentials.credentials
+def check_active_user(sql, user_id):
+    from Users.Users import Users
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid user")
+    user = Users(sql).get_user_by_keycloak_id(user_id)
+    if not user or not user['is_active']:
+        raise HTTPException(status_code=403, detail="Account is not activated")
     try:
-        decoded = keycloak_openid.decode_token(token)
-        logger.debug(f"Decoded token: {decoded.keys()}")
-        return dict(decoded)
+        remote = keycloak_admin.get_user(user_id)
+    except KeycloakError as e:
+        if e.response_code == 404:
+            raise HTTPException(status_code=403, detail="Account is not activated") from e
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
+    except Exception as e:
+        raise HTTPException(status_code=503, detail="Authentication service unavailable") from e
+    if not isinstance(remote, dict) or remote.get('enabled') is not True:
+        raise HTTPException(status_code=403, detail="Account is not activated")
+
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)) -> dict:
+    try:
+        decoded = dict(keycloak_openid.decode_token(credentials.credentials))
     except KeycloakAuthenticationError:
         logger.warning("Отклонён запрос с невалидным или просроченным токеном")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise HTTPException(status_code=401, detail="Invalid or expired token", headers={"WWW-Authenticate": "Bearer"})
     except Exception:
         logger.error("Ошибка аутентификации по токену")
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Authentication service unavailable",
-        )
+        raise HTTPException(status_code=503, detail="Authentication service unavailable")
+
+    check_active_user(sql, decoded.get('sub'))
+    return decoded
 
 
-async def get_admin_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    token_data = await get_current_user(credentials)
+async def get_admin_user(token_data: dict = Depends(get_current_user)):
     if not has_role(token_data, "admin"):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Insufficient permissions. Admin role required. Current roles: {get_user_roles(token_data)}",
-        )
+        raise HTTPException(status_code=403, detail="Admin role required")
     return token_data
 
 
@@ -89,41 +97,15 @@ def has_role(token_data: dict, role: str) -> bool:
     return role in get_user_roles(token_data)
 
 def require_roles(*roles: str):
-    """Фабрика зависимости: пропускает пользователей, имеющих хотя бы одну из указанных ролей."""
-    async def checker(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-        token_data = await get_current_user(credentials)
-
-        if "admin" in roles or has_role(token_data, "admin"):
+    async def checker(token_data: dict = Depends(get_current_user)):
+        if has_role(token_data, "admin") or any(has_role(token_data, role) for role in roles):
             return token_data
-
-        if any(has_role(token_data, role) for role in roles):
-            return token_data
-
-        raise HTTPException(
-            status_code=403,
-            detail=f"Insufficient permissions. Required roles: {', '.join(roles)}. Current roles: {get_user_roles(token_data)}",
-        )
-
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
     return checker
 
-def _is_user_activated(sql, user_id: str) -> bool:
-    from Users.Users import Users
-    user = Users(sql).get_user_by_keycloak_id(user_id)
-    return bool(user and user["is_active"])
 
 def require_active_user():
-    """Фабрика зависимости: пропускает только активированных пользователей и админов."""
-    async def checker(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme), sql=Depends(get_connection)):
-        token_data = await get_current_user(credentials)
-
-        if has_role(token_data, "admin"):
-            return token_data
-
-        if not _is_user_activated(sql, token_data.get("sub")):
-            raise HTTPException(
-                status_code=403,
-                detail="Account is not activated.",
-            )
+    async def checker(token_data: dict = Depends(get_current_user)):
         return token_data
     return checker
 
