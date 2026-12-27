@@ -243,6 +243,8 @@ class UserManager:
             is_admin = self.is_admin(keycloak_id)
             local_updates["is_admin"] = is_admin
         except HTTPException:
+            if "enabled" in payload:
+                raise
             # Если не удалось получить роли, используем существующее значение
             local_user = self._get_local_user_by_keycloak_id(keycloak_id)
             if local_user:

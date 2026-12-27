@@ -247,3 +247,26 @@ def test_delete_failure_revokes_links_and_does_not_report_success(client):
     assert error.value.status_code == 500
     assert verify_stream_token(token, 1) is False
     assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
+
+
+def test_failed_role_lookup_during_activation_stays_inactive(client):
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.side_effect = KeycloakError('private', response_code=503)
+
+    with pytest.raises(Exception) as error:
+        manager.update_user('user', enabled=True)
+
+    assert error.value.status_code == 503
+    assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
+
+
+def test_local_update_reports_missing_user(client):
+    _, sql = client
+    with pytest.raises(ValueError):
+        Users(sql).update_local_user('missing', is_active=True)

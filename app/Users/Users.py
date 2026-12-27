@@ -64,7 +64,10 @@ class Users:
             return
         params.append(keycloak_id)
         query = f"UPDATE users SET {', '.join(updates)} WHERE keycloak_id = ?"
-        self.sql.execute(query, params)
+        cursor = self.sql.execute(query, params)
+        if cursor.rowcount == 0:
+            self.sql.rollback()
+            raise ValueError("User not found locally")
         self.sql.commit()
 
     def delete_local_user(self, keycloak_id: str):
