@@ -41,3 +41,33 @@ def test_catalog_filters_and_missing_item(catalog):
     assert empty.status_code == 200 and empty.json() == []
     assert missing.status_code == 404
     assert invalid.status_code == 422
+
+
+def test_unicode_search_matches_all_words_across_fields(catalog):
+    client, _ = catalog
+
+    lower = client.get('/tracks/search', params={'query': 'ночной исполнитель'})
+    upper = client.get('/tracks/search', params={'query': 'НОЧНОЙ ИСПОЛНИТЕЛЬ'})
+    mixed = client.get('/tracks/search', params={'query': 'поезд 2020'})
+    no_match = client.get('/tracks/search', params={'query': 'поезд 2021'})
+    empty = client.get('/tracks/search', params={'query': '___'})
+
+    assert [row['id'] for row in lower.json()] == [1]
+    assert upper.json() == lower.json()
+    assert [row['id'] for row in mixed.json()] == [1]
+    assert no_match.json() == []
+    assert empty.json() == []
+
+
+def test_search_first_page_limits_results_without_count(catalog):
+    from MusicManager.interface import search_tracks
+    _, sql = catalog
+    sql.executemany('INSERT INTO tracks (id, title) VALUES (?, ?)', [(i, f'Альфа {i}') for i in range(3, 63)])
+    statements = []
+    sql.set_trace_callback(statements.append)
+
+    results = search_tracks(sql, 'АЛЬФА')
+
+    assert len(results) == 50
+    assert not any('COUNT(' in statement.upper() for statement in statements)
+    assert len(search_tracks(sql, 'альфа', page=2)) == 10

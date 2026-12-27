@@ -39,67 +39,32 @@ def get_tracks_by_author(sql, author):
 
 def search_tracks(sql, query, page=1, page_size=50):
     """Ищет каждое слово в полях: title, author, album, year"""
-    cursor = _get_cursor(sql)
-
-    if not query or query.strip() == '':
+    if not query or not query.strip():
         return []
 
     clean_query = ''.join(char if char.isalnum() or char.isspace() else ' ' for char in query)
-    words = clean_query.strip().split()
-
+    words = [word.casefold() for word in clean_query.split()]
     if not words:
         return []
 
-    conditions = []
-    params = []
+    sql.create_function('casefold', 1, lambda value: str(value).casefold() if value is not None else '')
+    condition = "(instr(casefold(title), ?) > 0 OR instr(casefold(author), ?) > 0 OR instr(casefold(album), ?) > 0 OR instr(casefold(year), ?) > 0)"
+    conditions = ' AND '.join([condition] * len(words))
+    params = [word for word in words for _ in range(4)]
+    cursor = _get_cursor(sql)
 
-    for word in words:
-        if not word or len(word.strip()) == 0:
-            continue
+    page = max(page, 1)
+    if page > 1:
+        cursor.execute(f"SELECT COUNT(*) FROM tracks WHERE {conditions}", params)
+        total = cursor.fetchone()[0]
+        max_page = max(1, (total + page_size - 1) // page_size)
+        page = min(page, max_page)
 
-        safe_word = word.replace('%', '\\%').replace('_', '\\_')
-
-        condition = """
-        (title LIKE ? ESCAPE '\\' OR author LIKE ? ESCAPE '\\' OR album LIKE ? ESCAPE '\\' OR year LIKE ? ESCAPE '\\')
-        """
-        conditions.append(condition)
-
-        like_param = f'%{safe_word}%'
-        params.extend([like_param, like_param, like_param, like_param])
-
-    if not conditions:
-        return []
-
-    substrings = ' AND '.join(conditions)
-
-    count_sql = f"""
-    SELECT COUNT(*)
-    FROM tracks
-    WHERE {substrings}
-    """
-
-    cursor.execute(count_sql, params)
-    total = cursor.fetchone()[0]
-
-    max_page = max(1, (total + page_size - 1) // page_size)
-
-    if page < 1:
-        page = 1
-    elif page > max_page:
-        page = max_page
-
-    offset = (page - 1) * page_size
-
-    query_sql = f"""
-    SELECT id, title, author, album, year FROM tracks
-    WHERE {substrings} ORDER BY title
-    LIMIT ? OFFSET ?
-    """
-
-    cursor.execute(query_sql, params + [page_size, offset])
-    rows = [dict(row) for row in cursor.fetchall()]
-    logger.debug(f"Поиск '{query}' (стр. {page}): найдено {len(rows)} треков из {total}")
-    return rows
+    cursor.execute(f"""
+        SELECT id, title, author, album, year FROM tracks
+        WHERE {conditions} ORDER BY title LIMIT ? OFFSET ?
+    """, params + [page_size, (page - 1) * page_size])
+    return [dict(row) for row in cursor.fetchall()]
 
 def organize_files(sql, printLogs=False):
     """Организация файлов треков, синхронизация с БД"""
