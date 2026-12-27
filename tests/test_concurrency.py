@@ -93,3 +93,11 @@ def test_locked_database_returns_retryable_response(tmp_path):
 
     assert response.status_code == 503
     assert response.headers['retry-after'] == '1'
+
+
+def test_issuance_rejects_revocation_after_authentication():
+    from Authentication.StreamingToken import user_generation, revoke_user_tokens, create_stream_token
+    generation = user_generation('race')
+    revoke_user_tokens('race')
+
+    assert create_stream_token('race', 1, generation=generation) is None

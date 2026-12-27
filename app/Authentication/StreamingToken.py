@@ -7,6 +7,7 @@ logger = logging.getLogger(__name__)
 
 tokens = {}
 tokens_lock = Lock()
+user_generations = {}
 
 
 def _prune_expired(now):
@@ -15,8 +16,15 @@ def _prune_expired(now):
             del tokens[token]
 
 
-def create_stream_token(user_id: str, track_id: int, token_lifetime=600):
+def user_generation(user_id):
     with tokens_lock:
+        return user_generations.get(user_id, 0)
+
+
+def create_stream_token(user_id: str, track_id: int, token_lifetime=600, generation=None):
+    with tokens_lock:
+        if generation is not None and generation != user_generations.get(user_id, 0):
+            return None
         now = time.monotonic()
         _prune_expired(now)
         token = secrets.token_urlsafe(32)
@@ -42,6 +50,7 @@ def verify_stream_token(token: str, track_id: int):
 
 def revoke_user_tokens(user_id):
     with tokens_lock:
+        user_generations[user_id] = user_generations.get(user_id, 0) + 1
         for token, data in list(tokens.items()):
             if data['user_id'] == user_id:
                 del tokens[token]

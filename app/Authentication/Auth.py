@@ -106,6 +106,8 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_
         logger.error("Ошибка аутентификации по токену")
         raise HTTPException(status_code=503, detail="Authentication service unavailable")
 
+    from Authentication.StreamingToken import user_generation
+    decoded['_stream_generation'] = user_generation(decoded.get('sub'))
     check_active_user(sql, decoded.get('sub'))
     token_roles = get_user_roles(decoded)
     if token_roles:

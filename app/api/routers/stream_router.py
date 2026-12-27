@@ -27,7 +27,9 @@ def get_stream_url(track_id: int, current_user: dict = Depends(get_current_user)
             status_code=404,
             detail="Track not found"
         )
-    token = create_stream_token(current_user["sub"], track_id)
+    token = create_stream_token(current_user["sub"], track_id, generation=current_user.get('_stream_generation'))
+    if token is None:
+        raise HTTPException(status_code=403, detail="Account state changed")
     logger.info(f"Создана стрим-ссылка на трек {track_id} для пользователя {current_user['sub']}")
     return { "url": f"{BASE_URL}/stream/play/{track_id}?token={token}" }
 
