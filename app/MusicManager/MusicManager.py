@@ -4,7 +4,6 @@ import os
 import logging
 import json
 import shutil
-import tempfile
 import uuid
 
 logger = logging.getLogger(__name__)
@@ -50,6 +49,15 @@ class MusicManager:
                                 continue
                             destination.unlink()
                         staged.unlink(missing_ok=True)
+                    elif record['operation'] == 'delete':
+                        if staged.exists() and row:
+                            if destination.exists():
+                                logger.warning(f"Неоднозначный временный файл: {journal}")
+                                continue
+                            destination.parent.mkdir(parents=True, exist_ok=True)
+                            os.replace(staged, destination)
+                        elif staged.exists():
+                            staged.unlink()
                     else:
                         logger.warning(f"Неизвестный временный файл: {journal}")
                         continue
@@ -143,41 +151,60 @@ class MusicManager:
             return False
 
     def delete_track(self, track_id, printLogs=False):
-        """ Возвращает True - удален файл, False - не удален """
-        try:
-            cursor = self.db.sql.cursor()
-            cursor.execute("SELECT file_path, title, author FROM tracks WHERE id = ?", (track_id,))
-            track_data = cursor.fetchone()
+        staging = self.staging_dir()
+        token = uuid.uuid4().hex
+        staged = staging / (token + '.tmp')
+        journal = staging / (token + '.json')
+        destination = None
+        moved = False
+        committed = False
 
-            if not track_data:
-                if printLogs:
-                    logger.warning(f"Трек с ID {track_id} не найден в базе данных")
+        try:
+            self.db.sql.execute("BEGIN IMMEDIATE")
+            track = self.db.sql.execute("SELECT file_path, title, author FROM tracks WHERE id = ?", (track_id,)).fetchone()
+            if not track:
+                self.db.sql.rollback()
                 return False
 
-            file_path = track_data[0]
-            title = track_data[1]
-            author = track_data[2]
+            destination = Path(track[0])
+            if destination.exists():
+                staging.mkdir(parents=True, exist_ok=True)
+                journal.write_text(json.dumps({'operation': 'delete', 'destination': str(destination)}), encoding='utf-8')
+                os.replace(destination, staged)
+                moved = True
+            else:
+                logger.warning(f"Файл не найден на диске: {destination}")
 
-            if file_path:
-                file_path_obj = Path(file_path)
-                if file_path_obj.exists():
-                    try:
-                        os.remove(file_path_obj)
-                        logger.info(f"Удален файл: {file_path}")
-                    except (OSError, PermissionError) as e:
-                        logger.error(f"Ошибка при удалении файла {file_path}: {e}")
-                        return False
-                else:
-                    logger.warning(f"Файл не найден на диске: {file_path}")
-
-            cursor.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
+            self.db.sql.execute("DELETE FROM tracks WHERE id = ?", (track_id,))
+            for table, group, tie in (('queue_tracks', 'queue_id', 'id'),
+                                      ('playlist_tracks', 'playlist_id', 'track_id')):
+                self.db.sql.execute(f"""
+                    WITH positions AS (
+                        SELECT rowid AS item, ROW_NUMBER() OVER (
+                            PARTITION BY {group} ORDER BY position, {tie}
+                        ) - 1 AS new_position FROM {table}
+                    )
+                    UPDATE {table} SET position = (
+                        SELECT new_position FROM positions WHERE item = {table}.rowid
+                    )
+                """)
             self.db.sql.commit()
-
-            logger.info(f"Трек '{title}' | {author} (ID: {track_id}) успешно удален")
+            committed = True
+            logger.info(f"Трек '{track[1]}' | {track[2]} (ID: {track_id}) успешно удален")
             return True
         except Exception as e:
+            self.db.sql.rollback()
             logger.error(f"Ошибка при удалении трека: {e}")
             return False
+        finally:
+            try:
+                if moved and not committed:
+                    os.replace(staged, destination)
+                if committed:
+                    staged.unlink(missing_ok=True)
+                journal.unlink(missing_ok=True)
+            except OSError as e:
+                logger.error(f"Не удалось завершить восстановление файла {destination}: {e}")
 
 
 class Music_DB_Manager:

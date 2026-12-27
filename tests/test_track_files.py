@@ -10,6 +10,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 from MusicManager import FileManager as files
 from MusicManager import MusicManager as music
+from Queue.Queue import Queue
+from Playlist.Playlist import Playlist
 
 
 class UploadTests(unittest.TestCase):
@@ -20,6 +22,8 @@ class UploadTests(unittest.TestCase):
         self.connection = sqlite3.connect(self.root / 'test.db')
         self.manager = music.MusicManager(self.connection)
         self.manager.db.create_sql_tables()
+        Queue(self.connection).create_sql_tables()
+        Playlist(self.connection).create_sql_tables()
         self.music_patch = patch.object(music, 'MUSIC_DIR', self.music_dir)
         self.file_patch = patch.object(files, 'MUSIC_DIR', self.music_dir)
         self.metadata_patch = patch.object(files, 'get_metadata', return_value=SimpleNamespace(
@@ -68,3 +72,28 @@ class UploadTests(unittest.TestCase):
         self.assertEqual(result, 'collision')
         self.assertEqual(destination.read_bytes(), b'existing')
         self.assertEqual(self.connection.execute('SELECT count(*) FROM tracks').fetchone()[0], 0)
+
+    def test_delete_rolls_back_file_on_sql_failure(self):
+        self.manager.upload_file(io.BytesIO(b'original'), 'first.wav')
+        destination = self.music_dir / 'Artist' / 'first.wav'
+        self.connection.executescript("""
+            CREATE TRIGGER reject_delete BEFORE DELETE ON tracks
+            BEGIN SELECT RAISE(ABORT, 'failure'); END;
+        """)
+
+        result = self.manager.delete_track(1)
+
+        self.assertFalse(result)
+        self.assertEqual(destination.read_bytes(), b'original')
+        self.assertEqual(self.connection.execute('SELECT count(*) FROM tracks').fetchone()[0], 1)
+
+    def test_delete_removes_file_and_row(self):
+        self.manager.upload_file(io.BytesIO(b'original'), 'first.wav')
+        destination = self.music_dir / 'Artist' / 'first.wav'
+
+        result = self.manager.delete_track(1)
+
+        self.assertTrue(result)
+        self.assertFalse(destination.exists())
+        self.assertEqual(self.connection.execute('SELECT count(*) FROM tracks').fetchone()[0], 0)
+        self.assertEqual(list((self.root / '.music-staging').iterdir()), [])
