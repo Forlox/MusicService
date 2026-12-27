@@ -101,3 +101,109 @@ def test_issuance_rejects_revocation_after_authentication():
     revoke_user_tokens('race')
 
     assert create_stream_token('race', 1, generation=generation) is None
+
+
+def test_failed_deactivation_cannot_be_undone_by_concurrent_sync(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+    from keycloak.exceptions import KeycloakError
+    from Users.Users import Users
+    from Users.UserManager import UserManager
+
+    path = tmp_path / 'accounts.db'
+    first = sqlite3.connect(path, check_same_thread=False)
+    second = sqlite3.connect(path, check_same_thread=False)
+    first.row_factory = second.row_factory = sqlite3.Row
+    Users(first).create_sql_tables()
+    Users(first).create_local_user('user', 'name', is_active=True)
+    update = UserManager(first)
+    sync = UserManager(second)
+    update.keycloak = Mock()
+    sync.keycloak = Mock()
+    update.keycloak.get_user.return_value = {'enabled': True}
+    sync.keycloak.get_users.return_value = [{'id': 'user', 'username': 'name', 'enabled': True}]
+    sync.keycloak.get_client_id.return_value = 'client'
+    sync.keycloak.get_composite_realm_roles_of_user.return_value = []
+    sync.keycloak.get_composite_client_roles_of_user.return_value = []
+    started = Event()
+    release = Event()
+
+    def fail_update(*args):
+        started.set()
+        assert release.wait(5)
+        raise KeycloakError('failure', response_code=503)
+
+    update.keycloak.update_user.side_effect = fail_update
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            changing = pool.submit(update.update_user, 'user', enabled=False)
+            assert started.wait(2)
+            syncing = pool.submit(sync.sync_all_users)
+            release.set()
+            try:
+                changing.result(timeout=5)
+                assert False
+            except Exception as error:
+                assert error.status_code == 503
+            syncing.result(timeout=5)
+        row = Users(second).get_user_by_keycloak_id('user')
+        assert not row['is_active']
+        assert row['is_uncertain']
+    finally:
+        release.set()
+        first.close()
+        second.close()
+
+
+def test_stream_closes_database_before_starting_response():
+    from unittest.mock import Mock
+    from api.routers import stream_router
+    sql = Mock()
+
+    def stream(path, request):
+        sql.close.assert_called_once()
+        return 'response'
+
+    with patch.object(stream_router, 'verify_stream_token', return_value={'user_id': 'user'}), \
+         patch.object(stream_router, 'check_active_user'), \
+         patch.object(stream_router.music, 'get_track_file_path_by_id', return_value='path'), \
+         patch.object(stream_router, 'stream_file', side_effect=stream):
+        result = stream_router.play_stream(1, Mock(), 'token', sql)
+    assert result == 'response'
+
+
+def test_revoke_happens_after_local_deactivation(tmp_path):
+    import sqlite3
+    from unittest.mock import Mock
+    from Users.Users import Users
+    from Users import UserManager as managers
+    from Authentication.StreamingToken import user_generation, create_stream_token
+
+    path = tmp_path / 'accounts.db'
+    writer = sqlite3.connect(path)
+    reader = sqlite3.connect(path)
+    writer.row_factory = reader.row_factory = sqlite3.Row
+    Users(writer).create_sql_tables()
+    Users(writer).create_local_user('user', 'name', is_active=True)
+    manager = managers.UserManager(writer)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.get_client_id.return_value = 'client'
+    manager.keycloak.get_composite_realm_roles_of_user.return_value = []
+    manager.keycloak.get_composite_client_roles_of_user.return_value = []
+    generation = user_generation('user')
+    revoke = managers.revoke_user_tokens
+
+    def checked(user_id):
+        assert not Users(reader).get_user_by_keycloak_id(user_id)['is_active']
+        revoke(user_id)
+
+    try:
+        with patch.object(managers, 'revoke_user_tokens', side_effect=checked):
+            manager.update_user('user', enabled=False)
+        assert create_stream_token('user', 1, generation=generation) is None
+    finally:
+        writer.close()
+        reader.close()

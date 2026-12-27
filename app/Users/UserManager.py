@@ -1,6 +1,8 @@
 from Database import raise_if_busy
 import logging
 import time
+from functools import wraps
+from threading import RLock
 from typing import Optional, List, Dict, Any
 from fastapi import HTTPException, status
 from keycloak.exceptions import KeycloakError
@@ -17,6 +19,17 @@ ROLE_DESCRIPTIONS = {
     "manage": "Управление музыкальной библиотекой (удаление треков)",
     "admin": "Полный доступ и администрирование сервиса",
 }
+
+
+account_lock = RLock()
+
+
+def account_change(method):
+    @wraps(method)
+    def wrapped(*args, **kwargs):
+        with account_lock:
+            return method(*args, **kwargs)
+    return wrapped
 
 
 def provider_error(error):
@@ -59,7 +72,7 @@ class UserManager:
         row = self.local.get_user_by_keycloak_id(keycloak_id)
         if not row:
             return None
-        columns = ['id', 'keycloak_id', 'login', 'created_at', 'last_login', 'is_admin', 'is_active']
+        columns = ['id', 'keycloak_id', 'login', 'created_at', 'last_login', 'is_admin', 'is_active', 'is_uncertain']
         return dict(zip(columns, row))
 
     def _get_keycloak_user(self, keycloak_id: str) -> Optional[Dict]:
@@ -91,6 +104,7 @@ class UserManager:
         except KeycloakError as e:
             raise provider_error(e) from e
 
+    @account_change
     def sync_single_user(self, keycloak_id: str) -> bool:
         """
         Синхронизирует пользователя: обновляет локальную запись по данным из Keycloak.
@@ -101,15 +115,13 @@ class UserManager:
 
         if not kc_user:
             if local_user:
-                revoke_user_tokens(keycloak_id)
                 self.local.delete_local_user(keycloak_id)
+                revoke_user_tokens(keycloak_id)
                 logger.info(f"Deleted local user {keycloak_id} (not found in Keycloak)")
             return True
 
         is_admin = "admin" in self._user_roles(keycloak_id)
-        is_active = kc_user.get("enabled") is True
-        if not is_active:
-            revoke_user_tokens(keycloak_id)
+        is_active = kc_user.get("enabled") is True and not (local_user and local_user['is_uncertain'])
         username = kc_user.get("username")
 
         if local_user:
@@ -128,6 +140,8 @@ class UserManager:
                 is_active=is_active
             )
             logger.info(f"Created local user {keycloak_id}")
+        if not is_active:
+            revoke_user_tokens(keycloak_id)
         return True
 
     def create_user(self, username: str, password: str, email: str = "", first_name: str = "", last_name: str = "") -> Dict:
@@ -202,6 +216,7 @@ class UserManager:
             "roles": []
         }
 
+    @account_change
     def update_user(self, keycloak_id: str, **kwargs) -> Dict:
         """
         Обновляет пользователя в Keycloak и локальной БД.
@@ -218,11 +233,11 @@ class UserManager:
             raise HTTPException(status_code=404, detail="User not found in Keycloak")
 
         if "enabled" in payload:
-            revoke_user_tokens(keycloak_id)
             if not self._get_local_user_by_keycloak_id(keycloak_id):
                 raise HTTPException(status_code=409, detail="User state requires reconciliation")
             try:
-                self.local.update_local_user(keycloak_id, is_active=False)
+                self.local.update_local_user(keycloak_id, is_active=False, is_uncertain=True)
+                revoke_user_tokens(keycloak_id)
             except Exception as e:
                 self.local.sql.rollback()
                 raise_if_busy(e)
@@ -241,6 +256,7 @@ class UserManager:
             local_updates["login"] = payload["username"]
         if "enabled" in payload:
             local_updates["is_active"] = payload["enabled"]
+            local_updates["is_uncertain"] = False
 
         # Синхронизируем is_admin из Keycloak
         try:
@@ -265,11 +281,12 @@ class UserManager:
                 raise HTTPException(status_code=500, detail="Local database error")
 
         updated = self._get_keycloak_user(keycloak_id)
-        return updated or {}
+        if "enabled" in payload:
+            return updated or {}
 
+    @account_change
     def delete_user(self, keycloak_id: str) -> None:
         """Удаляет пользователя из Keycloak и БД"""
-        revoke_user_tokens(keycloak_id)
         kc_user = self._get_keycloak_user(keycloak_id)
         if not kc_user:
             raise HTTPException(status_code=404, detail="User not found in Keycloak")
@@ -277,7 +294,8 @@ class UserManager:
             raise HTTPException(status_code=409, detail="User state requires reconciliation")
 
         try:
-            self.local.update_local_user(keycloak_id, is_active=False)
+            self.local.update_local_user(keycloak_id, is_active=False, is_uncertain=True)
+            revoke_user_tokens(keycloak_id)
         except Exception as e:
             self.local.sql.rollback()
             raise_if_busy(e)
@@ -387,6 +405,7 @@ class UserManager:
             logger.error("Keycloak get_users failed")
             raise provider_error(e) from e
 
+    @account_change
     def sync_all_users(self, deadline=None) -> Dict[str, int]:
         """Синхронизирует данные пользователей и роли из Keycloak."""
         stats = {"created": 0, "updated": 0, "deleted": 0}
@@ -410,18 +429,20 @@ class UserManager:
 
         local_ids = {row[1] for row in self.local.get_all_local_users()}
         for user_id, username, active, is_admin in records:
-            if not active:
-                revoke_user_tokens(user_id)
+            local_user = self._get_local_user_by_keycloak_id(user_id)
+            active = active and not (local_user and local_user['is_uncertain'])
             if user_id in local_ids:
                 self.local.update_local_user(user_id, login=username, is_admin=is_admin, is_active=active)
                 stats['updated'] += 1
             else:
                 self.local.create_local_user(user_id, username, is_admin=is_admin, is_active=active)
                 stats['created'] += 1
+            if not active:
+                revoke_user_tokens(user_id)
 
         for user_id in local_ids - {record[0] for record in records}:
-            revoke_user_tokens(user_id)
             self.local.delete_local_user(user_id)
+            revoke_user_tokens(user_id)
             stats['deleted'] += 1
         logger.info(f"Sync complete: {stats}")
         return stats

@@ -15,9 +15,13 @@ class Users:
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             last_login DATETIME,
             is_admin INTEGER NOT NULL DEFAULT 0,   -- дублируется из ролей Keycloak
-            is_active INTEGER NOT NULL DEFAULT 1   -- дублируется из enabled в Keycloak
+            is_active INTEGER NOT NULL DEFAULT 1,  -- дублируется из enabled в Keycloak
+            is_uncertain INTEGER NOT NULL DEFAULT 0
         );
         """)
+        columns = [row[1] for row in self.sql.execute("PRAGMA table_info(users)")]
+        if 'is_uncertain' not in columns:
+            self.sql.execute("ALTER TABLE users ADD COLUMN is_uncertain INTEGER NOT NULL DEFAULT 0")
         self.sql.commit()
 
     def get_user_by_keycloak_id(self, keycloak_id: str):
@@ -47,7 +51,7 @@ class Users:
         return True
 
     def update_local_user(self, keycloak_id: str, login: str = None,
-                          is_admin: bool = None, is_active: bool = None):
+                          is_admin: bool = None, is_active: bool = None, is_uncertain: bool = None):
         """Обновляет локальные данные пользователя (без last_login)."""
         updates = []
         params = []
@@ -60,6 +64,9 @@ class Users:
         if is_active is not None:
             updates.append("is_active = ?")
             params.append(int(is_active))
+        if is_uncertain is not None:
+            updates.append("is_uncertain = ?")
+            params.append(int(is_uncertain))
         if not updates:
             return
         params.append(keycloak_id)
