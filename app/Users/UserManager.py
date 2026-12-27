@@ -144,6 +144,7 @@ class UserManager:
             revoke_user_tokens(keycloak_id)
         return True
 
+    @account_change
     def create_user(self, username: str, password: str, email: str = "", first_name: str = "", last_name: str = "") -> Dict:
         """Создаёт пользователя в Keycloak и локальной БД"""
         if not username or not password:

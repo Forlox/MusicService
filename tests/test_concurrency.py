@@ -253,3 +253,56 @@ def test_admin_role_retry_reconciles_after_database_lock(tmp_path):
     finally:
         blocker.close()
         connection.close()
+
+
+def test_user_creation_and_sync_do_not_lose_local_user(tmp_path):
+    import sqlite3
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from unittest.mock import Mock
+    from Users.Users import Users
+    from Users.UserManager import UserManager
+
+    path = tmp_path / 'users.db'
+    first = sqlite3.connect(path, check_same_thread=False)
+    second = sqlite3.connect(path, check_same_thread=False)
+    first.row_factory = second.row_factory = sqlite3.Row
+    Users(first).create_sql_tables()
+    sync = UserManager(first)
+    create = UserManager(second)
+    sync.keycloak = Mock()
+    create.keycloak = Mock()
+    snapshot = Event()
+    release = Event()
+    created = Event()
+    sync.keycloak.get_users.return_value = []
+
+    def get_client_id(*args):
+        snapshot.set()
+        assert release.wait(5)
+        return 'client'
+
+    sync.keycloak.get_client_id.side_effect = get_client_id
+    create.keycloak.get_users.return_value = []
+    create.keycloak.create_user.return_value = 'new-user'
+
+    def create_user():
+        try:
+            return create.create_user('name', 'password')
+        finally:
+            created.set()
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            syncing = pool.submit(sync.sync_all_users)
+            assert snapshot.wait(2)
+            creating = pool.submit(create_user)
+            created.wait(0.3)
+            release.set()
+            syncing.result(timeout=5)
+            creating.result(timeout=5)
+        assert Users(first).get_user_by_keycloak_id('new-user') is not None
+    finally:
+        release.set()
+        first.close()
+        second.close()
