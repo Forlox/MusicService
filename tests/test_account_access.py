@@ -67,3 +67,63 @@ def test_client_admin_and_only_admin_can_change_enabled(client):
     with patch('Users.interface.UserManager.update_user', return_value={'enabled': False}) as update:
         assert interface.set_active(sql, 'user', admin, False) == {'enabled': False}
     update.assert_called_once_with('user', enabled=False)
+
+
+def test_stream_link_checks_issuing_user_on_each_request(client):
+    from Authentication.StreamingToken import create_stream_token, tokens
+    from fastapi.responses import PlainTextResponse
+    test_client, sql = client
+    class Connection:
+        def __getattr__(self, name):
+            return getattr(sql, name)
+
+        def close(self):
+            pass
+
+    app.dependency_overrides[get_connection] = lambda: Connection()
+    token = create_stream_token('user', 1)
+    try:
+        with patch.object(Auth.keycloak_admin, 'get_user', create=True, side_effect=[{'enabled': True}, {'enabled': False}]), \
+             patch('api.routers.stream_router.music.get_track_file_path_by_id', return_value='unused'), \
+             patch('api.routers.stream_router.stream_file', return_value=PlainTextResponse('audio')):
+            first = test_client.get(f'/stream/play/1?token={token}')
+            second = test_client.get(f'/stream/play/1?token={token}')
+        assert first.status_code == 200
+        assert second.status_code == 403
+    finally:
+        tokens.clear()
+
+
+def test_account_change_revokes_existing_streams(client):
+    from Authentication.StreamingToken import create_stream_token, verify_stream_token
+    from Users.UserManager import UserManager
+    _, sql = client
+    token = create_stream_token('user', 1)
+    manager = UserManager(sql)
+    manager.keycloak = __import__('unittest.mock', fromlist=['Mock']).Mock()
+    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.get_realm_roles_of_user.return_value = []
+
+    manager.update_user('user', enabled=False)
+
+    assert verify_stream_token(token, 1) is False
+    assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
+
+
+def test_failed_activation_leaves_account_inactive(client):
+    from Authentication.StreamingToken import create_stream_token, verify_stream_token
+    from Users.UserManager import UserManager
+    from unittest.mock import Mock
+    _, sql = client
+    token = create_stream_token('user', 1)
+    manager = UserManager(sql)
+    manager.keycloak = Mock()
+    manager.keycloak.get_user.return_value = {'enabled': True}
+    manager.keycloak.update_user.side_effect = KeycloakError('private', response_code=503)
+
+    with pytest.raises(Exception) as error:
+        manager.update_user('user', enabled=True)
+
+    assert error.value.status_code == 503
+    assert not Users(sql).get_user_by_keycloak_id('user')['is_active']
+    assert verify_stream_token(token, 1) is False

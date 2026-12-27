@@ -5,6 +5,7 @@ from keycloak.exceptions import KeycloakError
 
 from Authentication.Auth import keycloak_admin, keycloak_openid
 from Users.Users import Users
+from Authentication.StreamingToken import revoke_user_tokens
 
 # Настройка логирования
 logger = logging.getLogger(__name__)
@@ -190,6 +191,14 @@ class UserManager:
         kc_user = self._get_keycloak_user(keycloak_id)
         if not kc_user:
             raise HTTPException(status_code=404, detail="User not found in Keycloak")
+
+        if "enabled" in payload:
+            try:
+                self.local.update_local_user(keycloak_id, is_active=False)
+                revoke_user_tokens(keycloak_id)
+            except Exception as e:
+                self.local.sql.rollback()
+                raise HTTPException(status_code=500, detail="Local database error") from e
 
         # Обновляем в Keycloak
         try:

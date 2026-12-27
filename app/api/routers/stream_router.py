@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request, Depends, HTTPException
 from MusicManager.StreaminService import stream_file
 import MusicManager.interface as music
 
-from Authentication.Auth import get_current_user
+from Authentication.Auth import get_current_user, check_active_user
 from Authentication.StreamingToken import create_stream_token, verify_stream_token
 
 logger = logging.getLogger(__name__)
@@ -33,12 +33,14 @@ async def get_stream_url(track_id: int, current_user: dict = Depends(get_current
 
 @stream_router.get("/play/{track_id}")
 async def play_stream(track_id: int, request: Request, token: str, sql=Depends(get_connection)):
-    if not verify_stream_token(token, track_id):
+    stream = verify_stream_token(token, track_id)
+    if not stream:
         raise HTTPException(
             status_code=401,
             detail="Invalid stream token"
         )
 
+    check_active_user(sql, stream['user_id'])
     track_path = music.get_track_file_path_by_id(sql, track_id)
     if not track_path:
         logger.warning(f"Попытка стрима отсутствующего трека: {track_id}")

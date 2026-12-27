@@ -32,4 +32,10 @@ def verify_stream_token(token: str, track_id: int):
         logger.warning("Stream-токен использован для другого трека")
         return False
 
-    return True
+    return data
+
+
+def revoke_user_tokens(user_id):
+    for token, data in list(tokens.items()):
+        if data['user_id'] == user_id:
+            tokens.pop(token, None)
