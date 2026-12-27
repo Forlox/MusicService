@@ -108,9 +108,9 @@ def create_new_user(sql, username: str, password: str,
         return user_manager.create_user(username, password, email, first_name, last_name)
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Ошибка создания пользователя {username}: {e}")
-        raise HTTPException(status_code=500, detail=f"User creation failed: {str(e)}")
+    except Exception:
+        logger.error("Ошибка создания пользователя")
+        raise HTTPException(status_code=500, detail="User creation failed")
 
 def is_admin(sql, user_id: str) -> bool:
     user_manager = UserManager(sql)

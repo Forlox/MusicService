@@ -16,6 +16,19 @@ ROLE_DESCRIPTIONS = {
 }
 
 
+def provider_error(error):
+    code = getattr(error, 'response_code', None)
+    if code == 409:
+        return HTTPException(status_code=409, detail="User already exists")
+    if code == 403:
+        return HTTPException(status_code=403, detail="Keycloak denied the request")
+    if code == 404:
+        return HTTPException(status_code=404, detail="User not found")
+    if not code or code == 429 or code >= 500:
+        return HTTPException(status_code=503, detail="Keycloak unavailable")
+    return HTTPException(status_code=502, detail="Keycloak request failed")
+
+
 class UserManager:
     def __init__(self, sql):
         self.keycloak = keycloak_admin
@@ -99,15 +112,11 @@ class UserManager:
             raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
         try:
-            existing = self.keycloak.get_users({"username": username, "exact": True})
-            if existing:
-                raise HTTPException(status_code=400, detail="Username already exists")
-        except KeycloakGetError as e:
-            logger.error(f"Keycloak get_users failed: {e}")
-            raise HTTPException(status_code=500, detail="Keycloak error")
+            if self.keycloak.get_users({"username": username, "exact": True}):
+                raise HTTPException(status_code=409, detail="Username already exists")
+            if email and self.keycloak.get_users({"email": email, "exact": True}):
+                raise HTTPException(status_code=409, detail="Email already exists")
 
-        # 1 - Создаём в Keycloak
-        try:
             user_data = {
                 "username": username,
                 "enabled": False,
@@ -115,55 +124,35 @@ class UserManager:
                 "lastName": last_name,
                 "emailVerified": False,
             }
-
             if email:
                 user_data["email"] = email
-                # Проверяем уникальность email
-                try:
-                    existing_email = self.keycloak.get_users({"email": email, "exact": True})
-                    if existing_email:
-                        raise HTTPException(status_code=400, detail="Email already exists")
-                except KeycloakGetError as e:
-                    logger.error(f"Keycloak get_users by email failed: {e}")
-                    raise HTTPException(status_code=500, detail="Keycloak error")
-
             new_user = self.keycloak.create_user(user_data, exist_ok=False)
-
-            if isinstance(new_user, dict):
-                keycloak_id = new_user.get("id")
-            elif isinstance(new_user, str):
-                keycloak_id = new_user
-            else:
-                logger.error(f"Unexpected response type from Keycloak: {type(new_user)}")
-                raise HTTPException(status_code=500, detail="Unexpected response from Keycloak")
-
-            if not keycloak_id:
-                raise HTTPException(status_code=500, detail="Failed to get user ID from Keycloak")
-
-            self.keycloak.set_user_password(keycloak_id, password, temporary=False)
-            logger.info(f"Created Keycloak user {username} (ID: {keycloak_id})")
-
         except KeycloakError as e:
-            logger.error(f"Keycloak create_user failed: {e}")
-            raise HTTPException(status_code=400, detail=f"Keycloak error: {str(e)}")
+            logger.warning("Не удалось создать пользователя в Keycloak")
+            raise provider_error(e) from e
 
-        # 2 - Создаём локальную запись
+        keycloak_id = new_user.get("id") if isinstance(new_user, dict) else new_user
+        if not isinstance(keycloak_id, str) or not keycloak_id:
+            logger.error("Keycloak не вернул идентификатор созданного пользователя; требуется сверка")
+            raise HTTPException(status_code=502, detail="User creation requires reconciliation")
+
         try:
-            self.local.create_local_user(
-                keycloak_id=keycloak_id,
-                login=username,
-                is_admin=False,
-                is_active=False
-            )
-            logger.info(f"Created local user for {username}")
-        except Exception as e: # Откат: удаляем пользователя из Keycloak
+            self.keycloak.set_user_password(keycloak_id, password, temporary=False)
+            if not self.local.create_local_user(keycloak_id=keycloak_id, login=username, is_admin=False, is_active=False):
+                raise RuntimeError("Local user already exists")
+        except Exception as e:
+            self.local.sql.rollback()
             try:
                 self.keycloak.delete_user(keycloak_id)
-                logger.warning(f"Rolled back Keycloak user {username} due to local DB error")
-            except Exception as rollback_error:
-                logger.error(f"Rollback failed: {rollback_error}")
-            raise HTTPException(status_code=500, detail=f"Local database error: {str(e)}")
+            except Exception:
+                logger.error(f"Не удалось отменить создание пользователя {keycloak_id}; требуется сверка")
+                raise HTTPException(status_code=502, detail="User creation requires reconciliation") from e
+            if isinstance(e, KeycloakError):
+                raise provider_error(e) from e
+            logger.error("Не удалось создать локального пользователя")
+            raise HTTPException(status_code=500, detail="Local database error") from e
 
+        logger.info(f"Создан пользователь {keycloak_id}")
         return {
             "id": keycloak_id,
             "username": username,
